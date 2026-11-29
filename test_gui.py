@@ -7,8 +7,8 @@ from PyQt5.QtWidgets import QApplication
 
 # Import semua modul
 from backend.communication import ROVCommunicationHub, VisionResult
-from thruster.driver import ThrusterDriver
-from thruster.movement import MovementController
+from thruster-control.driver import ThrusterDriver
+from thruster-control.movement import MovementController
 from gui.gui_controller import GUIController
 from gui.rov_gui import ROVMainWindow
 

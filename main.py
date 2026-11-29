@@ -12,8 +12,8 @@ from PyQt5.QtWidgets import QApplication
 from backend.communication import ROVCommunicationHub
 
 # 2. Import Modul Hardware & Kontrol (Seto & Diko)
-from thruster.driver import ThrusterDriver
-from thruster.movement import MovementController
+from thruster_control.driver import ThrusterDriver
+from thruster_control.movement import MovementController
 
 # 3. Import Modul Computer Vision (Niken)
 from computer_vision.vision import VisionSystem

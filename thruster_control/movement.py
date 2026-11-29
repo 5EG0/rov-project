@@ -9,7 +9,7 @@ from backend.communication import (
     BaseMovementController, MotionCommand, ThrusterTelemetry, 
     MoveDirection, SystemMode, THRUSTER_IDS, PWM_MIN, PWM_NEUTRAL, PWM_MAX
 )
-from thruster.driver import ThrusterDriver
+from thruster_control.driver import ThrusterDriver
 
 class MovementController(BaseMovementController):
     def __init__(self, driver: ThrusterDriver):
