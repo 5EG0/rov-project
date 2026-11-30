@@ -10,19 +10,19 @@ Digunakan bersama oleh:
 - Diko      (thruster/movement.py)
 """
 
-from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
-from enum import Enum
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
-
+from abc import ABC, abstractmethod
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import any, dict, list, optional, tuple
 
 # =====================================================================
 # 1. KONSTANTA STANDAR SISTEM (Disepakati Seluruh Tim)
 # =====================================================================
 
-THRUSTER_IDS: Tuple[str, ...] = ("H_LEFT", "H_RIGHT", "V_LEFT", "V_RIGHT")
+THRUSTER_IDS: tuple[str, ...] = ("H_LEFT", "H_RIGHT", "V_LEFT", "V_RIGHT")
 
 PWM_MIN: int = 1100       # Full mundur / turun
 PWM_NEUTRAL: int = 1500   # Berhenti (0%)
@@ -90,7 +90,7 @@ class ThrusterPWMCommand:
     V_RIGHT: int = PWM_NEUTRAL
     timestamp: float = field(default_factory=time.time)
 
-    def to_dict(self) -> Dict[str, int]:
+    def to_dict(self) -> dict[str, int]:
         return {
             "H_LEFT": self.H_LEFT,
             "H_RIGHT": self.H_RIGHT,
@@ -99,7 +99,7 @@ class ThrusterPWMCommand:
         }
 
     @classmethod
-    def from_dict(cls, pwm_map: Dict[str, int]) -> "ThrusterPWMCommand":
+    def from_dict(cls, pwm_map: dict[str, int]) -> "ThrusterPWMCommand":
         for key in THRUSTER_IDS:
             if key not in pwm_map:
                 raise KeyError(f"Key thruster '{key}' hilang dari dictionary PWM.")
@@ -125,13 +125,13 @@ class ThrusterTelemetry:
     armed: bool = False
     hardware_connected: bool = False
     active_command: str = "STOP"
-    normalized_power: Dict[str, float] = field(
+    normalized_power: dict[str, float] = field(
         default_factory=lambda: {k: 0.0 for k in THRUSTER_IDS}
     )
-    pwm_values: Dict[str, int] = field(
+    pwm_values: dict[str, int] = field(
         default_factory=lambda: {k: PWM_NEUTRAL for k in THRUSTER_IDS}
     )
-    last_error: Optional[str] = None
+    last_error: optional[str] = None
     timestamp: float = field(default_factory=time.time)
 
 
@@ -144,8 +144,8 @@ class DetectedObject:
     """Satu objek hasil deteksi OpenCV."""
     label: str
     confidence: float                     # 0.0 s.d. 1.0
-    bbox: Tuple[int, int, int, int]       # (x, y, width, height) dalam piksel
-    center_offset: Tuple[float, float] = (0.0, 0.0)  # Offset relatif pusat frame (-1.0..1.0)
+    bbox: tuple[int, int, int, int]       # (x, y, width, height) dalam piksel
+    center_offset: tuple[float, float] = (0.0, 0.0)  # Offset relatif pusat frame (-1.0..1.0)
 
 
 @dataclass
@@ -154,8 +154,8 @@ class VisionResult:
     frame_id: int = 0
     fps: float = 0.0
     camera_connected: bool = False
-    detections: List[DetectedObject] = field(default_factory=list)
-    annotated_frame: Any = None           # Frame numpy/BGR siap tampil di GUI
+    detections: list[DetectedObject] = field(default_factory=list)
+    annotated_frame: any = None           # Frame numpy/BGR siap tampil di GUI
     timestamp: float = field(default_factory=time.time)
 
 
@@ -172,30 +172,25 @@ class BaseThrusterDriver(ABC):
     @abstractmethod
     def connect(self) -> bool:
         """Membuka koneksi ke flight controller / mikrokontroler ESC."""
-        pass
 
     @abstractmethod
     def arm(self) -> bool:
         """Mengaktifkan (arming) ESC agar motor siap menerima PWM."""
-        pass
 
     @abstractmethod
     def disarm(self) -> None:
         """Menonaktifkan motor dan mengembalikan PWM ke netral (1500 us)."""
-        pass
 
     @abstractmethod
-    def set_thrusters(self, pwm_values: Dict[str, int]) -> None:
+    def set_thrusters(self, pwm_values: dict[str, int]) -> None:
         """
         Mengirim sinyal PWM ke 4 motor.
         Format wajib: {'H_LEFT': int, 'H_RIGHT': int, 'V_LEFT': int, 'V_RIGHT': int}
         """
-        pass
 
     @abstractmethod
     def stop_all(self) -> None:
         """Menghentikan seluruh motor ke PWM_NEUTRAL (1500 us)."""
-        pass
 
 
 class BaseMovementController(ABC):
@@ -207,17 +202,14 @@ class BaseMovementController(ABC):
     @abstractmethod
     def handle_motion_command(self, cmd: MotionCommand) -> ThrusterTelemetry:
         """Memproses objek MotionCommand dari GUI/CV dan mengembalikan telemetri terbaru."""
-        pass
 
     @abstractmethod
     def emergency_stop(self) -> ThrusterTelemetry:
         """Menghentikan seluruh thruster secara darurat."""
-        pass
 
     @abstractmethod
     def get_telemetry(self) -> ThrusterTelemetry:
         """Mengambil snapshot status thruster terkini untuk GUI."""
-        pass
 
 
 # =====================================================================
@@ -232,11 +224,11 @@ class ROVCommunicationHub:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._movement_controller: Optional[BaseMovementController] = None
+        self._movement_controller: optional[BaseMovementController] = None
         self._latest_telemetry = ThrusterTelemetry()
         self._latest_vision = VisionResult()
-        self._telemetry_listeners: List[Callable[[ThrusterTelemetry], None]] = []
-        self._vision_listeners: List[Callable[[VisionResult], None]] = []
+        self._telemetry_listeners: list[Callable[[ThrusterTelemetry], None]] = []
+        self._vision_listeners: list[Callable[[VisionResult], None]] = []
 
     # --- Registrasi Modul ---
     def register_movement_controller(self, controller: BaseMovementController) -> None:

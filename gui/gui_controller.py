@@ -1,12 +1,19 @@
-import sys, os
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+import os
+import sys
 
-from PyQt5.QtCore import QObject, pyqtSignal
+from PyQt5.QtCore import QObject, pyqtSignal  # pyright: ignore[reportMissingImports]
+
+sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
+
 from backend.communication import (
-    ROVCommunicationHub, MotionCommand, MoveDirection, 
-    ThrusterTelemetry, VisionResult
+    MotionCommand,
+    MoveDirection,
+    ROVCommunicationHub,
+    ThrusterTelemetry,
+    VisionResult,
 )
 from gui.rov_joystick import JoystickThread
+
 
 class GUIController(QObject):
     # Signal ini WAJIB ada agar GUI (rov_gui.py) bisa menerima data dengan aman

@@ -3,16 +3,22 @@ driver.py - Driver thruster ROV (PIC: Seto)
 Jalur: Python --MAVLink--> Pixhawk (PX4) --PWM--> 4 ESC --> 4 Motor
 """
 
-import sys, os
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-
-import time
-import threading
 import logging
-from typing import Dict, List, Optional
+import os
+import sys
+import threading
+import time
+
+sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 # Import Kontrak dari Backend
-from backend.communication import BaseThrusterDriver, THRUSTER_IDS, PWM_MIN, PWM_NEUTRAL, PWM_MAX
+from backend.communication import (
+    PWM_MAX,
+    PWM_MIN,
+    PWM_NEUTRAL,
+    THRUSTER_IDS,
+    BaseThrusterDriver,
+)
 
 log = logging.getLogger("thruster.driver")
 
@@ -52,7 +58,12 @@ class ThrusterDriver(BaseThrusterDriver):
             return True
 
         try:
-            from pymavlink import mavutil
+            from pymavlink import mavutil  # type: ignore[reportMissingImports]  # cspell:ignore pymavlink
+        except ImportError as e:
+            log.error(f"❌ pymavlink tidak terpasang: {e}")
+            return False
+
+        try:
             log.info(f"Menghubungkan ke MAVLink: {CONNECTION_STRING}")
             self._conn = mavutil.mavlink_connection(CONNECTION_STRING, source_system=255)
             
@@ -65,7 +76,7 @@ class ThrusterDriver(BaseThrusterDriver):
             self._thread = threading.Thread(target=self._loop, daemon=True)
             self._thread.start()
             return True
-        except Exception as e:
+        except (ConnectionError, TimeoutError, OSError) as e:
             log.error(f"❌ Gagal konek ke MAVProxy: {e}")
             return False
 
@@ -96,7 +107,7 @@ class ThrusterDriver(BaseThrusterDriver):
         self._armed = False
         log.info("🔒 Perintah DISARM dikirim")
 
-    def set_thrusters(self, pwm_values: Dict[str, int]) -> None:
+    def set_thrusters(self, pwm_values: dict[str, int]) -> None:
         """Dipanggil oleh movement.py (Diko)"""
         with self._lock:
             for k, pwm in pwm_values.items():
@@ -112,7 +123,22 @@ class ThrusterDriver(BaseThrusterDriver):
         # Kirim langsung tanpa ramp
         self._send_to_mavlink(self._current)
 
-    def _send_to_mavlink(self, pwm_dict: Dict[str, int]):
+    def disconnect(self):
+        """Menutup koneksi ke MAVProxy/Pixhawk dengan aman."""
+        if getattr(self, '_conn', None):
+            try:
+                    self._conn.close()
+                    print("[Driver] Koneksi MAVLink ditutup.")
+            except (AttributeError, ConnectionError, OSError) as e:
+                    print(f"[Driver] Gagal menutup koneksi: {e}")
+                    self._conn = None
+            
+        if getattr(self, '_thread', None) and self._thread.is_alive():
+                self._stop_evt.set()
+                self._thread.join(timeout=1.0)
+                self._thread = None
+
+    def _send_to_mavlink(self, pwm_dict: dict[str, int]):
         if self.simulate or not self._conn: return
         
         params = [0.0] * 6
@@ -138,10 +164,12 @@ class ThrusterDriver(BaseThrusterDriver):
         while not self._stop_evt.wait(period):
             with self._lock:
                 # Failsafe: Jika tidak ada perintah 1 detik, netralkan
-                if time.monotonic() - self._last_cmd_time > 1.0:
-                    if any(v != PWM_NEUTRAL for v in self._current.values()):
-                        log.warning("⚠ Failsafe: Tidak ada perintah, motor dinetralkan!")
-                        self._target = {k: PWM_NEUTRAL for k in THRUSTER_IDS}
+                if (
+                    time.monotonic() - self._last_cmd_time > 1.0
+                    and any(v != PWM_NEUTRAL for v in self._current.values())
+                ):
+                    log.warning("⚠ Failsafe: Tidak ada perintah, motor dinetralkan!")
+                    self._target = {k: PWM_NEUTRAL for k in THRUSTER_IDS}
                 
                 # Ramp (Transisi halus menuju target)
                 for k in THRUSTER_IDS:

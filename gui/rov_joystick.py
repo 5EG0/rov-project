@@ -1,9 +1,10 @@
+import platform
 import threading
 import time
-import platform
 
 try:
-    import pygame
+    import importlib
+    pygame = importlib.import_module("pygame")
 except ImportError:
     pygame = None
 

@@ -1,19 +1,26 @@
-import sys, os
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-
-import cv2
-import time
+import os
+import sys
 import threading
+import time
+
+try:
+    import cv2  # type: ignore[import-not-found]
+except ImportError:
+    print("[CV] WARNING: OpenCV is not installed. Run: pip install opencv-python")
+    cv2 = None
+
+sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 
 # Import YOLO
 try:
-    from ultralytics import YOLO
+    from ultralytics import YOLO  # type: ignore[import-not-found]
 except ImportError:
     print("[CV] ⚠ Ultralytics belum terpasang. Jalankan: pip install ultralytics")
     YOLO = None
 
 # Import Kontrak Komunikasi
-from backend.communication import ROVCommunicationHub, VisionResult, DetectedObject
+from backend.communication import DetectedObject, ROVCommunicationHub, VisionResult
+
 
 class VisionSystem:
     def __init__(self, hub: ROVCommunicationHub, camera_source=0, model_path="best.pt"):
@@ -27,6 +34,10 @@ class VisionSystem:
         self.fps = 0.0
 
     def start(self):
+        if cv2 is None:
+            print("[CV] ❌ Kamera tidak dapat dijalankan tanpa OpenCV.")
+            return
+
         # 1. Load Model YOLO
         if YOLO:
             print(f"[CV] Memuat model YOLO: {self.model_path}")

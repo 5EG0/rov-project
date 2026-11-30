@@ -1,26 +1,17 @@
-import sys
 import os
-import time
-import signal
+import sys
 
 # Pastikan folder root ada di dalam sys.path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication  # type: ignore[reportMissingImports]
 
-# 1. Import Modul Backend (Kontrak)
 from backend.communication import ROVCommunicationHub
-
-# 2. Import Modul Hardware & Kontrol (Seto & Diko)
-from thruster_control.driver import ThrusterDriver
-from thruster_control.movement import MovementController
-
-# 3. Import Modul Computer Vision (Niken)
 from computer_vision.vision import VisionSystem
-
-# 4. Import Modul GUI (Christian & Hazza)
 from gui.gui_controller import GUIController
 from gui.rov_gui import ROVMainWindow
+from thruster_control.driver import ThrusterDriver
+from thruster_control.movement import MovementController
 
 
 def main():

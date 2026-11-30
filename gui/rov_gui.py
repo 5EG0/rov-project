@@ -1,14 +1,27 @@
-import sys, os
+import os
+import sys
+
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 
-from PyQt5.QtWidgets import *
-from PyQt5.QtCore import QTimer, Qt
-from PyQt5.QtGui import QImage, QPixmap
+from PyQt5.QtCore import Qt, QTimer  # type: ignore[import-not-found]
+from PyQt5.QtGui import QImage, QPixmap  # type: ignore[import-not-found]  # cspell:ignore QPixmap
+from PyQt5.QtWidgets import (  # type: ignore[import-not-found]
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 # Import kontrak komunikasi
 from backend.communication import MoveDirection, ThrusterTelemetry, VisionResult
+
 # Import controller dari Hazza
 from gui.gui_controller import GUIController
+
 
 class ROVMainWindow(QMainWindow):
     def __init__(self, controller: GUIController):
