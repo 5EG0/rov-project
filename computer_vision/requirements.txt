@@ -1,0 +1,44 @@
+# Install:  python -m pip install -r computer_vision/requirements.txt
+# torch & torchvision SENGAJA tidak ada di sini supaya versi CUDA tidak tertimpa.
+# Install terpisah (lihat README bagian "torch versi CUDA").
+
+# --- GUI, Pixhawk, joystick ---
+PyQt5
+pymavlink
+pygame
+
+# --- Computer vision ---
+ultralytics==8.4.218
+ultralytics-thop==2.2.5
+opencv-python==5.1.0.95
+numpy==2.2.6
+pillow==12.3.0
+matplotlib==3.10.9
+polars==2.0.0
+polars-runtime-32==2.0.0
+psutil==7.2.2
+nvidia-ml-py==13.615.71
+
+# --- Pendukung (versi dari requirements lama) ---
+certifi==2026.11.20
+charset-normalizer==3.5.3
+contourpy==1.3.2
+cycler==0.12.1
+filelock==4.1.0
+fonttools==4.65.0
+fsspec==2026.9.0
+idna==3.20
+Jinja2==3.1.6
+kiwisolver==1.5.1
+MarkupSafe==3.0.4
+mpmath==1.3.0
+networkx==3.4.2
+packaging==26.4
+pyparsing==3.3.3
+python-dateutil==3.0.0
+requests==2.34.2
+six==1.17.0
+sympy==1.14.0
+typing_extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.0
