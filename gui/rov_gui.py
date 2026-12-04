@@ -43,6 +43,10 @@ class ROVMainWindow(QMainWindow):
         self.joy_timer.timeout.connect(self.ctrl.send_vector_move)
         self.joy_timer.start(50)
 
+        self.status_timer = QTimer(self)
+        self.status_timer.timeout.connect(self.ctrl.poll_status)
+        self.status_timer.start(500)
+
     def _apply_style(self):
         """Menerapkan tema gelap (Dark Mode) pada GUI"""
         self.setStyleSheet("""
@@ -206,5 +210,6 @@ class ROVMainWindow(QMainWindow):
     def closeEvent(self, event):
         """Dipanggil saat jendela GUI ditutup"""
         self.joy_timer.stop()
+        self.status_timer.stop()
         self.ctrl.shutdown()
         event.accept()

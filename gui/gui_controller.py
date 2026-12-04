@@ -80,6 +80,14 @@ class GUIController(QObject):
             self.driver.disarm()
         self.hub.trigger_emergency_stop()
 
+    def poll_status(self):
+        """Dipanggil QTimer GUI: perbarui status ARM asli dari Pixhawk ke layar."""
+        if not self.driver:
+            return
+        tel = self.hub.get_latest_telemetry()
+        tel.armed = self.driver.is_armed()
+        self.sig_telemetry.emit(tel)
+
     # =================================================================
     # 2. FUNGSI PENERIMA DATA DARI HUB (Diteruskan ke GUI)
     # =================================================================

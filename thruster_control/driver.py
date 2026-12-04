@@ -25,7 +25,7 @@ log = logging.getLogger("thruster.driver")
 # =============================================================================
 # KONFIGURASI HARDWARE (Bisa diubah Seto)
 # =============================================================================
-CONNECTION_STRING = "udpin:0.0.0.0:14550" # Mendengarkan MAVProxy di port 14550
+CONNECTION_STRING = "COM4" # Mendengarkan MAVProxy di port 14550
 ACTUATOR_MAP = {"H_LEFT": 1, "H_RIGHT": 2, "V_LEFT": 3, "V_RIGHT": 4} # Sesuaikan QGC
 REVERSED = {"H_LEFT": False, "H_RIGHT": False, "V_LEFT": False, "V_RIGHT": False}
 
@@ -36,6 +36,8 @@ MAV_CMD_DO_SET_ACTUATOR = 187
 MAV_CMD_COMPONENT_ARM_DISARM = 400
 MAV_RESULT_ACCEPTED = 0
 FORCE_ARM_MAGIC = 21196
+MAV_AUTOPILOT_INVALID = 8
+MAV_MODE_FLAG_SAFETY_ARMED = 128
 
 
 class ThrusterDriver(BaseThrusterDriver):
@@ -65,8 +67,7 @@ class ThrusterDriver(BaseThrusterDriver):
 
         try:
             log.info(f"Menghubungkan ke MAVLink: {CONNECTION_STRING}")
-            self._conn = mavutil.mavlink_connection(CONNECTION_STRING, source_system=255)
-            
+            self._conn = mavutil.mavlink_connection(CONNECTION_STRING, baud=115200, source_system=255)         
             log.info("Menunggu heartbeat Pixhawk...")
             hb = self._conn.wait_heartbeat(timeout=5.0)
             if hb is None:
@@ -93,7 +94,7 @@ class ThrusterDriver(BaseThrusterDriver):
             self._conn.target_system, self._conn.target_component,
             MAV_CMD_COMPONENT_ARM_DISARM, 0, 1.0, 0, 0, 0, 0, 0, 0
         )
-        self._armed = True
+        # self._armed jangan diubah di sini, status asli dibaca dari heartbeat
         log.info("🔓 Perintah ARM dikirim")
         return True
 
@@ -107,8 +108,23 @@ class ThrusterDriver(BaseThrusterDriver):
             self._conn.target_system, self._conn.target_component,
             MAV_CMD_COMPONENT_ARM_DISARM, 0, 0.0, 0, 0, 0, 0, 0, 0
         )
-        self._armed = False
         log.info("🔒 Perintah DISARM dikirim")
+
+    def is_armed(self) -> bool:
+        """Status ARM sebenarnya (dari heartbeat Pixhawk)."""
+        return self._armed
+
+    def _read_messages(self):
+        """Baca heartbeat Pixhawk untuk memperbarui status ARM."""
+        if self.simulate or not self._conn:
+            return
+        while True:
+            msg = self._conn.recv_match(type="HEARTBEAT", blocking=False)
+            if msg is None:
+                break
+            if msg.autopilot == MAV_AUTOPILOT_INVALID:
+                continue  # abaikan heartbeat dari MAVProxy/GCS
+            self._armed = bool(msg.base_mode & MAV_MODE_FLAG_SAFETY_ARMED)
 
     def set_thrusters(self, pwm_values: dict[str, int]) -> None:
         """Dipanggil oleh movement.py (Diko)"""
@@ -184,3 +200,4 @@ class ThrusterDriver(BaseThrusterDriver):
                 snapshot = dict(self._current)
                 
             self._send_to_mavlink(snapshot)
+            self._read_messages()

@@ -71,6 +71,7 @@ class MovementController(BaseMovementController):
         # Update status untuk GUI
         self.telemetry.active_command = cmd.direction.value
         self.telemetry.pwm_values = pwm_dict
+        self.telemetry.armed = self.driver.is_armed()
         return self.telemetry
 
     def emergency_stop(self) -> ThrusterTelemetry:
@@ -79,8 +80,10 @@ class MovementController(BaseMovementController):
         self.telemetry.active_command = "EMERGENCY_STOP"
         self.telemetry.pwm_values = {k: PWM_NEUTRAL for k in THRUSTER_IDS}
         self.telemetry.normalized_power = {k: 0.0 for k in THRUSTER_IDS}
+        self.telemetry.armed = self.driver.is_armed()
         return self.telemetry
 
     def get_telemetry(self) -> ThrusterTelemetry:
         """Mengambil status terkini untuk GUI"""
+        self.telemetry.armed = self.driver.is_armed()
         return self.telemetry
