@@ -25,7 +25,7 @@ log = logging.getLogger("thruster.driver")
 # =============================================================================
 # KONFIGURASI HARDWARE (Bisa diubah Seto)
 # =============================================================================
-CONNECTION_STRING = "COM4" # Mendengarkan MAVProxy di port 14550
+CONNECTION_STRING = "udpin:0.0.0.0:14550" # Mendengarkan MAVProxy di port 14550
 ACTUATOR_MAP = {"H_LEFT": 1, "H_RIGHT": 2, "V_LEFT": 3, "V_RIGHT": 4} # Sesuaikan QGC
 REVERSED = {"H_LEFT": False, "H_RIGHT": False, "V_LEFT": False, "V_RIGHT": False}
 
