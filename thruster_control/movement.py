@@ -11,6 +11,34 @@ from backend.communication import (
 )
 from thruster_control.driver import ThrusterDriver
 
+# =============================================================================
+# SUSUNAN THRUSTER  (nomor pin ada di driver.py -> ACTUATOR_MAP)
+#
+#            DEPAN
+#      H_LEFT      H_RIGHT        <- MAIN OUT 1 dan 2: HORIZONTAL (maju/mundur/putar)
+#        (1)         (2)
+#
+#      V_LEFT      V_RIGHT        <- MAIN OUT 3 dan 4: VERTIKAL (naik/turun)
+#        (3)         (4)
+#            BELAKANG
+#
+# Tabel mixing: tiap thruster = surge*[0] + yaw*[1] + heave*[2]
+#   surge = maju(+)/mundur(-)   yaw = putar kanan(+)/kiri(-)   heave = naik(+)/turun(-)
+# Horizontal HANYA ikut surge dan yaw; vertikal HANYA ikut heave. Jadi:
+#   MAJU/MUNDUR : kedua thruster 1-2 searah
+#   KANAN/KIRI  : thruster 1-2 berlawanan (ROV berputar di tempat)
+#   NAIK/TURUN  : kedua thruster 3-4 searah
+# Kalau suatu thruster bergerak berlawanan arah dari yang diharapkan, balik arahnya lewat
+# REVERSED di driver.py (jangan ubah tabel ini).
+# =============================================================================
+MIXER = {
+    #            surge  yaw   heave
+    "H_LEFT":  ( 1.0,  1.0,  0.0),
+    "H_RIGHT": ( 1.0, -1.0,  0.0),
+    "V_LEFT":  ( 0.0,  0.0,  1.0),
+    "V_RIGHT": ( 0.0,  0.0,  1.0),
+}
+
 class MovementController(BaseMovementController):
     def __init__(self, driver: ThrusterDriver):
         self.driver = driver
@@ -30,19 +58,23 @@ class MovementController(BaseMovementController):
             return int(round(PWM_NEUTRAL + thrust * (PWM_MAX - PWM_NEUTRAL)))
         return int(round(PWM_NEUTRAL + thrust * (PWM_NEUTRAL - PWM_MIN)))
 
-    def _compute_mixing(self, surge: float, yaw: float, heave: float) -> dict:
-        """Logika Asli Diko: Distribusi daya ke 4 thruster"""
-        h_left = self._clamp(surge + yaw)
-        h_right = self._clamp(surge - yaw)
-        v_left = self._clamp(heave)
-        v_right = self._clamp(heave)
-        
-        return {
-            "H_LEFT": self._thrust_to_pwm(h_left),
-            "H_RIGHT": self._thrust_to_pwm(h_right),
-            "V_LEFT": self._thrust_to_pwm(v_left),
-            "V_RIGHT": self._thrust_to_pwm(v_right),
+    def _mix_normalized(self, surge: float, yaw: float, heave: float) -> dict:
+        """Hitung daya -1.0..1.0 tiap thruster dari tabel MIXER.
+
+        Kalau ada thruster yang hasilnya > 1.0, SEMUA diturunkan sama rata (bukan dipotong satu-satu)
+        supaya perbandingan antar thruster, yaitu arah gerak, tidak berubah.
+        """
+        raw = {
+            name: surge * c[0] + yaw * c[1] + heave * c[2]
+            for name, c in MIXER.items()
         }
+        peak = max(1.0, *(abs(v) for v in raw.values()))
+        return {name: self._clamp(v / peak) for name, v in raw.items()}
+
+    def _compute_mixing(self, surge: float, yaw: float, heave: float) -> dict:
+        """Distribusi daya ke 4 thruster (lihat tabel MIXER di atas)."""
+        power = self._mix_normalized(surge, yaw, heave)
+        return {name: self._thrust_to_pwm(v) for name, v in power.items()}
 
     def handle_motion_command(self, cmd: MotionCommand) -> ThrusterTelemetry:
         """Menerima perintah dari GUI dan menerjemahkannya ke PWM"""
@@ -66,10 +98,7 @@ class MovementController(BaseMovementController):
 
         # Hitung PWM dan kirim ke Driver (Seto)
         pwm_dict = self._compute_mixing(surge, yaw, heave)
-        self.telemetry.normalized_power = {
-            "H_LEFT": self._clamp(surge + yaw), "H_RIGHT": self._clamp(surge - yaw),
-            "V_LEFT": self._clamp(heave), "V_RIGHT": self._clamp(heave),
-        }
+        self.telemetry.normalized_power = self._mix_normalized(surge, yaw, heave)
         self.driver.set_thrusters(pwm_dict)
 
         # Update status untuk GUI

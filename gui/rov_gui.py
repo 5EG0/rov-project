@@ -276,12 +276,18 @@ class ThrusterBar(QWidget):
         p.setFont(mono_font(9))
         p.setPen(QColor(DIM))
         p.drawText(QRectF(0, 0, 70, h), Qt.AlignVCenter | Qt.AlignLeft, self.name)
-        p.setPen(QColor(GREEN))
-        p.drawText(QRectF(w - 44, 0, 44, h), Qt.AlignVCenter | Qt.AlignRight, str(self.pwm))
+        off = self.pwm <= 0                      # 0 = sinyal motor dilepas (DISARMED / MATI TOTAL)
+        p.setPen(QColor(DIM if off else GREEN))
+        p.drawText(QRectF(w - 44, 0, 44, h), Qt.AlignVCenter | Qt.AlignRight, "OFF" if off else str(self.pwm))
         bar = QRectF(74, 3, max(10, w - 124), h - 6)
         p.setPen(QPen(QColor(LINE), 1))
         p.setBrush(Qt.NoBrush)
         p.drawRect(bar)
+        if off:
+            p.setPen(QColor(DIM))
+            p.drawLine(QPointF(bar.center().x(), bar.top()), QPointF(bar.center().x(), bar.bottom()))
+            p.end()
+            return
         v = max(-1.0, min(1.0, (self.pwm - PWM_NEUTRAL) / (PWM_MAX - PWM_NEUTRAL)))
         mid = bar.center().x()
         fill = QRectF(mid, bar.top() + 1, v * bar.width() / 2, bar.height() - 2).normalized()
@@ -623,6 +629,12 @@ class ROVMainWindow(QMainWindow):
         estop = make_button("STOP DARURAT", RED, True, 54, 15)
         estop.clicked.connect(self.ctrl.send_emergency_stop)
         ctl.body.addWidget(estop)
+
+        # MATI TOTAL: kunci semua motor mati (sinyal dilepas). Klik lagi untuk RESET.
+        self._killed_ui = False
+        self.btn_kill = make_button("MATI TOTAL", RED, False, 40, 12)
+        self.btn_kill.clicked.connect(self._on_kill_clicked)
+        ctl.body.addWidget(self.btn_kill)
         ctl.setFixedWidth(330)
         col.addWidget(ctl)
 
@@ -689,6 +701,19 @@ class ROVMainWindow(QMainWindow):
             f'<span style="color:{color}">{html.escape(text)}</span>')
 
     # ================= FUNGSI UPDATE UI =================
+    def _on_kill_clicked(self):
+        self._killed_ui = self.ctrl.toggle_kill_total()
+        self._apply_kill_style()
+
+    def _apply_kill_style(self):
+        if self._killed_ui:
+            style_button(self.btn_kill, RED, True, 12)
+            self.btn_kill.setText("MATI TOTAL AKTIF - KLIK UNTUK RESET")
+            self.chip_arm.set("MATI TOTAL", RED)
+        else:
+            style_button(self.btn_kill, RED, False, 12)
+            self.btn_kill.setText("MATI TOTAL")
+
     def _update_ui_telemetry(self, tel: ThrusterTelemetry):
         """Menerima data dari GUI Controller (sudah thread-safe)"""
         self.chip_mode.set(tel.mode.value)
@@ -700,6 +725,8 @@ class ROVMainWindow(QMainWindow):
             self.chip_arm.set("DISARMED", GREEN)
             style_button(self.btn_arm, GREEN, True, 13)
             self.btn_arm.setText("ARM")
+        if self._killed_ui:
+            self.chip_arm.set("MATI TOTAL", RED)
 
         if tel.mode.value == "SIMULASI":
             self.chip_link.set("SIMULASI", AMBER)

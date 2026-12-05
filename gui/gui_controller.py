@@ -135,6 +135,24 @@ class GUIController(QObject):
             self.driver.disarm()
         self.log("ERROR", "STOP DARURAT: motor netral + DISARM")
 
+    def toggle_kill_total(self) -> bool:
+        """MATI TOTAL: klik pertama mengunci semua motor mati, klik berikutnya RESET.
+        Mengembalikan True kalau sekarang dalam keadaan MATI TOTAL."""
+        if not self.driver or not hasattr(self.driver, "kill_total"):
+            self.log("ERROR", "MATI TOTAL tidak tersedia: driver belum terpasang")
+            return False
+        if self.driver.is_killed():
+            self.driver.reset_kill()
+            self._soft_stop = True
+            self.log("WARN", "MATI TOTAL di-RESET: motor netral, status DISARMED. ARM lagi bila siap.")
+            return False
+        self._held = None
+        self._soft_stop = True
+        self.hub.trigger_emergency_stop()
+        self.driver.kill_total()
+        self.log("ERROR", "MATI TOTAL: motor netral + DISARM + sinyal motor dilepas. Klik lagi untuk RESET.")
+        return True
+
     def arm_driver(self):
         """Dipanggil saat tombol ARM diklik (layar atau joystick)"""
         if not self.driver:

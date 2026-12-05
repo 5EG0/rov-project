@@ -13,6 +13,8 @@ Menu:
   1. Kalibrasi ESC  (urutan sinyal: netral -> maks -> min -> netral)
   2. Tes putaran satu motor / semua motor (untuk mengisi MOTOR_SCALE di driver.py)
   3. Kirim netral 1500 terus (cek apakah motor diam)
+  4. Cari titik diam satu motor (kalau motor tetap berputar di 1500 / saat DISARM)
+  5. Uji lepas sinyal 0 us (apakah tombol MATI TOTAL benar-benar menghentikan motor)
 
 PENTING: urutan kalibrasi berbeda-beda antar merek ESC. Cocokkan CAL_SEQUENCE di bawah
 dengan buku manual ESC-mu. Kalau manual berbeda, ubah isi CAL_SEQUENCE.
@@ -44,6 +46,8 @@ MAV_CMD_DO_SET_SERVO = 183
 MAV_AUTOPILOT_INVALID = 8
 MAV_TYPE_GCS = 6
 
+FIND_MIN = 1000         # batas bawah menu 4 (mencari titik diam)
+FIND_MAX = 1600         # batas atas menu 4 (maks +100 us di atas netral, ~25%)
 TEST_MAX_PERCENT = 40   # batas tes putaran
 TEST_SECONDS = 4
 
@@ -72,8 +76,8 @@ class Sender:
                     MAV_CMD_DO_SET_SERVO, 0, out, self.value, 0, 0, 0, 0, 0)
             time.sleep(1.0 / SEND_HZ)
 
-    def set(self, value):
-        self.value = int(max(PWM_MIN, min(PWM_MAX, value)))
+    def set(self, value, lo=PWM_MIN, hi=PWM_MAX):
+        self.value = int(max(lo, min(hi, value)))
 
     def stop_to_neutral(self):
         self.value = PWM_NEUTRAL
@@ -171,6 +175,103 @@ def test_motor(mav):
         sender.stop_to_neutral()
 
 
+def find_stop_point(mav):
+    """Cari rentang PWM tempat satu motor DIAM, lalu hitung MOTOR_TRIM yang cocok."""
+    print("\nMotor mana?  1=H_LEFT  2=H_RIGHT  3=V_LEFT  4=V_RIGHT")
+    ans = input("Pilihan: ").strip()
+    if ans not in ("1", "2", "3", "4"):
+        print("Dibatalkan.")
+        return
+    out = int(ans)
+    name = next(k for k, v in SERVO_OUTPUTS.items() if v == out)
+    if not confirm_safety():
+        print("Dibatalkan.")
+        return
+    print(f"\nMencari titik diam {name} (MAIN OUT {out}). Mulai dari 1500. Batas {FIND_MIN}-{FIND_MAX}.")
+    print("Perintah:  +5 / -5 / +1 / -20 (ubah relatif)   1480 (nilai langsung)   r = kembali 1500")
+    print("           d = motor DIAM di nilai ini (tandai)   h = hapus tanda   s = selesai   ? = bantuan")
+    print("Cara: turunkan/naikkan PWM pelan-pelan, tandai (d) nilai TERENDAH dan TERTINGGI saat motor diam.")
+    print("Catatan: nilai di bawah 1100 bisa dijepit Pixhawk (SERVOx_MIN); kalau motor tidak bereaksi, itu sebabnya.")
+    sender = Sender(mav, [out])
+    pwm, still = PWM_NEUTRAL, []
+    try:
+        while True:
+            ans = input(f"[{name}] PWM {pwm}  tanda={sorted(set(still))} > ").strip().lower()
+            if ans in ("s", "x"):
+                break
+            if ans == "?":
+                print("  +N/-N ubah relatif, angka = nilai langsung, d tandai diam, h hapus tanda, r = 1500, s selesai")
+                continue
+            if ans == "r":
+                pwm = PWM_NEUTRAL
+            elif ans == "d":
+                still.append(pwm)
+                continue
+            elif ans == "h":
+                still = []
+                continue
+            elif ans:
+                try:
+                    pwm = pwm + int(ans) if ans[0] in "+-" else int(ans)
+                except ValueError:
+                    print("Perintah tidak dikenal. Ketik ? untuk bantuan.")
+                    continue
+            if not FIND_MIN <= pwm <= FIND_MAX:
+                pwm = max(FIND_MIN, min(FIND_MAX, pwm))
+                print(f"Dibatasi ke {pwm} (rentang {FIND_MIN}-{FIND_MAX}).")
+            sender.set(pwm, FIND_MIN, FIND_MAX)
+    finally:
+        sender.stop_to_neutral()
+    print("Motor dikembalikan ke 1500.")
+    report_stop_point(name, still)
+
+
+def report_stop_point(name, still):
+    if not still:
+        print("Belum ada titik diam yang ditandai (d), jadi belum ada hasil.")
+        return
+    lo, hi = min(still), max(still)
+    center = round((lo + hi) / 2)
+    trim = center - PWM_NEUTRAL
+    print(f"\nMotor diam pada {lo} - {hi} us. Titik tengah {center} us (selisih dari 1500: {trim:+d}).")
+    if abs(trim) <= 10:
+        print("Titik diam kira-kira di 1500, MOTOR_TRIM tidak perlu diubah.")
+        print("Kalau motor tetap berputar di 1500 saat dites lagi, ESC belum menetapkan netral dengan benar:")
+        print("ulangi urutan nyala (kirim 1500 dulu, baru nyalakan daya ESC).")
+    elif abs(trim) <= 80:
+        print("Titik diam bergeser dari 1500. Isi di thruster_control/driver.py:")
+        print(f'    MOTOR_TRIM = {{... "{name}": {trim} ...}}   # us, geser titik diam')
+        print("Setelah itu uji lagi: dengan netral 1500 dari driver, motor harus diam.")
+    else:
+        print("PERINGATAN: titik diam sangat jauh dari 1500. Ini tanda ESC bekerja SEARAH (atau belum dalam")
+        print("mode dua arah): 1500 us = kira-kira setengah gas, bukan diam. MOTOR_TRIM tidak bisa memperbaikinya.")
+        print("ESC perlu diatur ke mode dua arah (3D/bidirectional) lewat tombol/program konfigurasinya,")
+        print("atau diganti ESC dua arah yang benar. Foto label ESC akan membantu mengidentifikasinya.")
+
+
+def release_test(mav):
+    """Putar motor pelan, lalu lepas sinyal (0 us) seperti tombol MATI TOTAL. Amati apakah berhenti."""
+    outputs = ask_outputs()
+    if not outputs or not confirm_safety():
+        print("Dibatalkan.")
+        return
+    sender = Sender(mav, outputs)
+    try:
+        print("\nTahap 1: motor diputar pelan (15%) selama 4 detik. Pastikan motor berputar.")
+        sender.set(PWM_NEUTRAL + 60)
+        time.sleep(4)
+        print("\nTahap 2: sinyal DILEPAS (0 us), sama seperti MATI TOTAL.")
+        print("Amati motor: BERHENTI, tetap berputar, atau berputar lebih kencang?")
+        sender.set(0, lo=0)
+        input("Tekan Enter kalau sudah mengamati (motor lalu kembali ke 1500)... ")
+    finally:
+        sender.stop_to_neutral()
+    print("\nHasil:")
+    print(" - BERHENTI: KILL_OUTPUT_MODE = \"release\" di driver.py aman dipakai.")
+    print(" - Tetap berputar / lebih kencang: ubah KILL_OUTPUT_MODE = \"neutral\" di driver.py, dan andalkan")
+    print("   pemutus daya fisik untuk mati total. Pixhawk mungkin tidak memutus pulsa saat 0 us.")
+
+
 def hold_neutral(mav):
     outputs = list(SERVO_OUTPUTS.values())
     sender = Sender(mav, outputs)
@@ -189,6 +290,8 @@ def main():
             print("1. Kalibrasi ESC")
             print("2. Tes putaran motor")
             print("3. Kirim netral 1500 (cek motor diam)")
+            print("4. Cari titik diam satu motor")
+            print("5. Uji lepas sinyal 0 us (untuk MATI TOTAL)")
             print("0. Keluar")
             choice = input("Pilih: ").strip()
             if choice == "1":
@@ -197,6 +300,10 @@ def main():
                 test_motor(mav)
             elif choice == "3":
                 hold_neutral(mav)
+            elif choice == "4":
+                find_stop_point(mav)
+            elif choice == "5":
+                release_test(mav)
             elif choice == "0":
                 break
     except (KeyboardInterrupt, EOFError):

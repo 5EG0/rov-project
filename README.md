@@ -132,6 +132,17 @@ Data yang tampil `N/A`: kedalaman (perlu sensor tekanan air), baterai (perlu pow
 4. Pilih **2. Tes putaran motor** untuk mengukur tiap motor pada persen yang sama (mis. 20%).
 5. Isi `MOTOR_SCALE` di `thruster_control/driver.py`: motor yang lebih kencang diberi angka lebih kecil (mis. 0.9) sampai putarannya sama. `MOTOR_TRIM` menggeser titik diam, `DEADBAND_US` mencegah motor berdesis.
 
+### Tombol MATI TOTAL
+Di GUI, di bawah STOP DARURAT. Klik pertama mengunci: motor netral, DISARM, lalu sinyal motor dilepas (0 µs). Selama terkunci, ARM dan semua perintah gerak ditolak dan chip status menjadi MATI TOTAL. Klik lagi untuk RESET (status tetap DISARMED, ARM lagi bila siap). STOP DARURAT (SPASI) tetap seperti semula.
+
+Mode pelepasan diatur `KILL_OUTPUT_MODE` di `driver.py` (`"release"` = 0 µs, `"neutral"` = tetap 1500). **Uji dulu dengan `kalibrasi_esc.py` menu 5** (baling-baling lepas): kalau motor tidak berhenti di 0 µs, pakai `"neutral"`. Jaminan mutlak mati total hanya pemutus daya fisik ke ESC.
+
+### Motor masih berputar saat DISARM / netral 1500
+Driver mengirim 1500 µs saat DISARM. Kalau motor tetap berputar padahal bar GUI menunjukkan 1500, ESC-nya tidak menganggap 1500 sebagai diam. Pakai `kalibrasi_esc.py` **menu 4 (Cari titik diam)**, baling-baling lepas:
+1. Pilih motornya, lalu turunkan/naikkan PWM pelan-pelan (`-5`, `+5`, atau angka langsung).
+2. Ketik `d` di nilai TERENDAH dan TERTINGGI saat motor diam, lalu `s`.
+3. Hasil: titik diam bergeser sedikit (sampai ±80 µs) -> isi `MOTOR_TRIM` di `driver.py`. Titik diam jauh dari 1500 (mis. motor baru diam di ~1100) -> ESC bekerja SEARAH / belum mode dua arah, trim tidak bisa memperbaikinya; ESC harus diatur ke mode 3D/bidirectional atau diganti.
+
 `FORCE_ARM = True` di `driver.py` membuat ARM melewati pre-arm Pixhawk. Ubah ke `False` kalau pre-arm sudah beres.
 
 ### Urutan awal ESC saat ARM (meniru kode teman)
@@ -139,10 +150,10 @@ Semua di bagian atas `thruster_control/driver.py`:
 
 | Konstanta | Default | Fungsi |
 |---|---|---|
-| `ARM_INIT_ENABLED` | `True` | Setelah ARMED, semua motor dikunci 1500 selama `ARM_INIT_LOCK_S` (0,5 s). Perintah joystick diabaikan selama itu. |
+| `ARM_INIT_ENABLED` | `True` | Setelah ARMED, semua motor dikunci 1500 selama `ARM_INIT_LOCK_S` (2 s, waktu ESC menyelesaikan bip awal). Perintah joystick diabaikan selama itu. |
 | `ARM_INIT_SWEEP` | `{}` (mati) | Sapuan "bangun" ESC dari PWM rendah ke 1500 lalu turun lagi. Kode teman: `{"V_LEFT": 1310, "V_RIGHT": 1310}`. **1310 = reverse kuat, aktifkan hanya dengan baling-baling lepas.** |
-| `DISARM_RELEASE_OUTPUT` | `False` | `True` = saat DISARM kirim 0 µs (ESC tanpa sinyal), seperti kode teman. Belum terbukti di Pixhawk-mu, uji dulu tanpa baling-baling. |
-| `MOTOR_SCALE["H_RIGHT"]` | `0.6` | Pin 2 diredam 60% seperti gain teman. |
+| `DISARM_RELEASE_OUTPUT` | `True` | Selama DISARMED motor tidak diberi sinyal sama sekali (0 µs, GUI menampilkan OFF); sinyal baru muncul setelah ARM. Belum terbukti di Pixhawk-mu: uji dengan `kalibrasi_esc.py` menu 5. `False` = tetap kirim 1500. |
+| `MOTOR_SCALE` | semua `1.0` | Semua motor sama kuat, tidak ada yang diredam. Turunkan hanya motor yang terukur lebih kencang. |
 
 Saat konek, driver juga memberi peringatan di log kalau `BRD_SAFETY_DEFLT = 1` (safety switch bisa menahan output).
 

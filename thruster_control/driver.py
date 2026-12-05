@@ -34,14 +34,16 @@ log = logging.getLogger("thruster.driver")
 # KONFIGURASI HARDWARE (Bisa diubah Seto)
 # =============================================================================
 CONNECTION_STRING = "udpin:0.0.0.0:14550" # Mendengarkan MAVProxy di port 14550
+# MAIN OUT 1-2 = thruster HORIZONTAL (maju/mundur/putar), MAIN OUT 3-4 = thruster VERTIKAL (naik/turun).
+# Pembagian tugas tiap thruster ada di tabel MIXER, thruster_control/movement.py.
 ACTUATOR_MAP = {"H_LEFT": 1, "H_RIGHT": 2, "V_LEFT": 3, "V_RIGHT": 4} # nomor MAIN OUT
 REVERSED = {"H_LEFT": False, "H_RIGHT": False, "V_LEFT": False, "V_RIGHT": False}
 
 MAX_THRUST = 0.5       # Batas keamanan maksimal (50% dari kapasitas)
 
 # --- Penyamaan antar motor (atur sambil mengukur putaran tiap motor) ---
-MOTOR_SCALE = {"H_LEFT": 1.0, "H_RIGHT": 0.6, "V_LEFT": 1.0, "V_RIGHT": 1.0}  # 0.0 - 1.0, redam motor yang lebih kuat
-# H_RIGHT (MAIN OUT 2) = 0.6 meniru gain 60% pin 2 di kode teman (pin itu terlalu kuat). Ubah ke 1.0 kalau tidak perlu.
+MOTOR_SCALE = {"H_LEFT": 1.0, "H_RIGHT": 1.0, "V_LEFT": 1.0, "V_RIGHT": 1.0}  # 1.0 = semua motor sama, tidak ada yang diredam
+# Kalau suatu saat satu motor terukur lebih kencang, turunkan angkanya (mis. 0.9). Biarkan 1.0 selama putaran sama.
 MOTOR_TRIM = {"H_LEFT": 0, "H_RIGHT": 0, "V_LEFT": 0, "V_RIGHT": 0}           # us, geser titik diam (biasanya 0)
 DEADBAND_US = 15       # gerak di bawah ini (us) dianggap diam, supaya motor tidak berdesis
 SEND_RATE_HZ = 20      # Kirim ke Pixhawk 20x per detik
@@ -52,7 +54,7 @@ SEND_RATE_HZ = 20      # Kirim ke Pixhawk 20x per detik
 #   2) kunci semua motor di 1500 selama ARM_INIT_LOCK_S detik
 # Perintah joystick/GUI diabaikan selama urutan ini berjalan. DISARM / E-STOP membatalkannya.
 ARM_INIT_ENABLED = True
-ARM_INIT_LOCK_S = 0.5
+ARM_INIT_LOCK_S = 2.0   # ESC baru dapat sinyal saat ARM (lihat DISARM_RELEASE_OUTPUT): beri waktu ESC menyelesaikan bip awal
 # Sapuan: {nama motor: PWM awal}. KOSONG = tanpa sapuan (default aman, ESC-mu belum diketahui).
 # Kode teman: V_LEFT dan V_RIGHT (MAIN OUT 3 dan 4) disapu dari 1310. Nilai 1310 itu REVERSE KUAT
 # (sekitar 50%) dan dikirim apa adanya, tanpa MAX_THRUST. Aktifkan HANYA dengan baling-baling lepas:
@@ -60,10 +62,19 @@ ARM_INIT_LOCK_S = 0.5
 ARM_INIT_SWEEP = {}
 ARM_INIT_STEP_US = 5   # naik/turun per frame (1 frame = 1/SEND_RATE_HZ detik); 5 us -> ~3,8 detik total
 
-# True = saat DISARM, kirim 0 us ke tiap MAIN OUT (bukan 1500), seperti kode teman: ESC tidak diberi
-# sinyal sampai ARM. BELUM TERBUKTI di Pixhawk-mu: kalau 0 ternyata dijepit ke SERVOx_MIN, motor
-# bisa berputar saat disarm. Uji dulu dengan baling-baling lepas. False = tetap kirim netral 1500.
-DISARM_RELEASE_OUTPUT = False
+# True = selama DISARMED, kirim 0 us ke tiap MAIN OUT (bukan 1500), seperti kode teman: ESC tidak diberi
+# sinyal sama sekali sampai ARM; motor baru dapat sinyal (1500, lalu perintah joystick) setelah ARM.
+# GUI menampilkan OFF di bar thruster. ESC mungkin berbunyi "tidak ada sinyal" saat DISARMED, itu wajar.
+# BELUM TERBUKTI di Pixhawk-mu: kalau 0 ternyata dijepit ke SERVOx_MIN, motor bisa berputar saat disarm.
+# Uji dulu dengan kalibrasi_esc.py menu 5 (baling-baling lepas). False = tetap kirim netral 1500.
+DISARM_RELEASE_OUTPUT = True
+
+# --- MATI TOTAL (tombol di GUI) ---
+# Keadaan terkunci: motor netral -> DISARM -> sinyal motor dilepas. Perintah gerak dan ARM ditolak
+# sampai di-RESET. "release" = kirim 0 us ke tiap MAIN OUT (ESC tanpa sinyal, seperti kode teman);
+# "neutral" = tetap 1500. BELUM terbukti di Pixhawk-mu: uji dengan kalibrasi_esc.py menu 5
+# (baling-baling lepas) sebelum mengandalkannya. Jaminan mutlak tetap pemutus daya fisik.
+KILL_OUTPUT_MODE = "release"
 
 # Tanda hidup ke minipc/link_guard.py (dikirim ke alamat IP pengirim MAVProxy)
 GUARD_PORT = 14600
@@ -104,6 +115,8 @@ class ThrusterDriver(BaseThrusterDriver):
         self._out_pwm = {k: PWM_NEUTRAL for k in THRUSTER_IDS}  # yang benar-benar dikirim
         self._armed = False
         self._prev_armed = False
+        self._killed = False
+        self._last_kill_disarm = 0.0
         self._init_frames = collections.deque()   # urutan awal ESC yang belum terkirim
         self._last_cmd_time = time.monotonic()
 
@@ -227,6 +240,9 @@ class ThrusterDriver(BaseThrusterDriver):
     # ARM / DISARM / gain
     # ------------------------------------------------------------------
     def arm(self) -> bool:
+        if self._killed:
+            self._event("ERROR", "ARM ditolak: MATI TOTAL aktif. Klik RESET MATI TOTAL dulu.")
+            return False
         self._neutralize()
         if self.simulate:
             self._armed = True
@@ -254,6 +270,22 @@ class ThrusterDriver(BaseThrusterDriver):
         self._command(MAV_CMD_COMPONENT_ARM_DISARM, 0, FORCE_ARM_MAGIC)
         self._armed = False
         log.info("🔒 Perintah DISARM dikirim")
+
+    def kill_total(self) -> None:
+        """MATI TOTAL: netral + DISARM + lepas sinyal motor, terkunci sampai reset_kill()."""
+        self.disarm()                 # netral 1500 + perintah DISARM
+        self._killed = True           # kunci: mulai sekarang hanya pelepasan sinyal yang dikirim
+        self._release_outputs()       # sinyal motor dilepas (kalau mode "release")
+        self._event("ERROR", "MATI TOTAL aktif: motor dilepas dari sinyal, ARM dan gerak dikunci.")
+
+    def reset_kill(self) -> None:
+        """Lepas kunci MATI TOTAL. Motor kembali dikirimi netral 1500 (tetap DISARMED)."""
+        self._killed = False
+        self._neutralize()
+        self._event("INFO", "MATI TOTAL dilepas. Output kembali netral 1500, status DISARMED. ARM lagi bila siap.")
+
+    def is_killed(self) -> bool:
+        return self._killed
 
     def is_armed(self) -> bool:
         """Status ARM sebenarnya (dari heartbeat Pixhawk)."""
@@ -374,6 +406,8 @@ class ThrusterDriver(BaseThrusterDriver):
     # ------------------------------------------------------------------
     def set_thrusters(self, pwm_values: dict[str, int]) -> None:
         """Dipanggil oleh movement.py (Diko)"""
+        if self._killed:
+            return
         with self._lock:
             for k, pwm in pwm_values.items():
                 if k in self._target:
@@ -411,6 +445,9 @@ class ThrusterDriver(BaseThrusterDriver):
             self._guard_sock = None
 
     def _send_to_mavlink(self, pwm_dict: dict[str, int]):
+        if self._killed:
+            self._release_outputs()
+            return
         out = {}
         for name, pwm in pwm_dict.items():
             # Terapkan batas aman MAX_THRUST di sekitar titik netral
@@ -438,8 +475,16 @@ class ThrusterDriver(BaseThrusterDriver):
             self._command(MAV_CMD_DO_SET_SERVO, ACTUATOR_MAP[name], int(pwm))
 
     def _release_outputs(self) -> None:
-        """Kirim 0 us ke semua MAIN OUT (ESC tidak diberi sinyal). Layar tetap menampilkan netral."""
+        """Kirim 0 us ke semua MAIN OUT (ESC tidak diberi sinyal). Layar menampilkan 0 (OFF).
+        Saat MATI TOTAL dengan KILL_OUTPUT_MODE = "neutral", yang dikirim tetap 1500."""
+        shown = PWM_NEUTRAL if (self._killed and KILL_OUTPUT_MODE != "release") else 0
+        with self._lock:
+            self._out_pwm.update({k: shown for k in THRUSTER_IDS})   # 0 = sinyal dilepas (GUI: OFF)
         if self.simulate or not self._conn:
+            return
+        if self._killed and KILL_OUTPUT_MODE != "release":
+            for name in THRUSTER_IDS:
+                self._command(MAV_CMD_DO_SET_SERVO, ACTUATOR_MAP[name], PWM_NEUTRAL)
             return
         for name in THRUSTER_IDS:
             self._command(MAV_CMD_DO_SET_SERVO, ACTUATOR_MAP[name], 0)
@@ -490,7 +535,7 @@ class ThrusterDriver(BaseThrusterDriver):
             with self._lock:
                 # DO_SET_SERVO tetap menggerakkan motor walau DISARM, jadi paksa netral
                 # (juga selama urutan awal ESC: perintah joystick diabaikan)
-                if not self._armed or self._init_frames:
+                if not self._armed or self._init_frames or self._killed:
                     self._target = {k: PWM_NEUTRAL for k in THRUSTER_IDS}
                     self._current = dict(self._target)
                 # Failsafe: Jika tidak ada perintah 1 detik, netralkan
@@ -510,7 +555,13 @@ class ThrusterDriver(BaseThrusterDriver):
 
                 current = dict(self._current)
 
-            if armed and self._init_frames:
+            if self._killed:
+                self._init_frames.clear()
+                if armed and not self.simulate and self._conn and time.monotonic() - self._last_kill_disarm > 1.0:
+                    self._command(MAV_CMD_COMPONENT_ARM_DISARM, 0, FORCE_ARM_MAGIC)   # DISARM ditolak? ulangi
+                    self._last_kill_disarm = time.monotonic()
+                self._release_outputs()
+            elif armed and self._init_frames:
                 self._send_raw(self._init_frames.popleft())
                 if not self._init_frames:
                     self._event("INFO", "Init ESC selesai, siap menerima perintah.")
