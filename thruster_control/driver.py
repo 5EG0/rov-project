@@ -203,8 +203,14 @@ class ThrusterDriver(BaseThrusterDriver):
         for out in ACTUATOR_MAP.values():
             name = f"SERVO{out}_FUNCTION"
             value = self._read_param(name)
+            if value is None:
+                value = self._read_param(name)   # coba sekali lagi
+            if value is None:
+                self._event("WARN", f"Pixhawk tidak menjawab saat membaca {name} (link tidak stabil?). "
+                                    "Parameter SERVO tidak bisa diperiksa; cek MAVProxy dan kabel USB.")
+                return
             if value != 0:
-                self._event("WARN", f"{name} = {value}, harus 0 agar motor bisa dikontrol")
+                self._event("WARN", f"{name} = {value:g}, harus 0 agar motor bisa dikontrol")
         # Safety switch Pixhawk aktif bisa menahan semua output MAIN (kode teman mematikannya)
         safety = self._read_param("BRD_SAFETY_DEFLT")
         if safety == 1:
