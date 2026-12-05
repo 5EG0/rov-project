@@ -188,7 +188,7 @@ class ThrusterDriver(BaseThrusterDriver):
             self._event("ERROR", "ARM gagal: Pixhawk belum terhubung")
             return False
 
-        self._command(MAV_CMD_COMPONENT_ARM_DISARM, 1)
+        self._command(MAV_CMD_COMPONENT_ARM_DISARM, 1, FORCE_ARM_MAGIC)
         # self._armed jangan diubah di sini, status asli dibaca dari heartbeat
         log.info("🔓 Perintah ARM dikirim")
         return True
