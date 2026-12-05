@@ -38,7 +38,32 @@ ACTUATOR_MAP = {"H_LEFT": 1, "H_RIGHT": 2, "V_LEFT": 3, "V_RIGHT": 4} # nomor MA
 REVERSED = {"H_LEFT": False, "H_RIGHT": False, "V_LEFT": False, "V_RIGHT": False}
 
 MAX_THRUST = 0.5       # Batas keamanan maksimal (50% dari kapasitas)
+
+# --- Penyamaan antar motor (atur sambil mengukur putaran tiap motor) ---
+MOTOR_SCALE = {"H_LEFT": 1.0, "H_RIGHT": 0.6, "V_LEFT": 1.0, "V_RIGHT": 1.0}  # 0.0 - 1.0, redam motor yang lebih kuat
+# H_RIGHT (MAIN OUT 2) = 0.6 meniru gain 60% pin 2 di kode teman (pin itu terlalu kuat). Ubah ke 1.0 kalau tidak perlu.
+MOTOR_TRIM = {"H_LEFT": 0, "H_RIGHT": 0, "V_LEFT": 0, "V_RIGHT": 0}           # us, geser titik diam (biasanya 0)
+DEADBAND_US = 15       # gerak di bawah ini (us) dianggap diam, supaya motor tidak berdesis
 SEND_RATE_HZ = 20      # Kirim ke Pixhawk 20x per detik
+
+# --- Urutan awal ESC saat ARM (meniru kode teman yang sudah jalan di hardware-nya) ---
+# Begitu Pixhawk berstatus ARMED, motor diberi urutan ini dulu sebelum menerima perintah joystick:
+#   1) (opsional) sapuan "bangun" dari nilai di bawah netral naik ke 1500, lalu turun lagi
+#   2) kunci semua motor di 1500 selama ARM_INIT_LOCK_S detik
+# Perintah joystick/GUI diabaikan selama urutan ini berjalan. DISARM / E-STOP membatalkannya.
+ARM_INIT_ENABLED = True
+ARM_INIT_LOCK_S = 0.5
+# Sapuan: {nama motor: PWM awal}. KOSONG = tanpa sapuan (default aman, ESC-mu belum diketahui).
+# Kode teman: V_LEFT dan V_RIGHT (MAIN OUT 3 dan 4) disapu dari 1310. Nilai 1310 itu REVERSE KUAT
+# (sekitar 50%) dan dikirim apa adanya, tanpa MAX_THRUST. Aktifkan HANYA dengan baling-baling lepas:
+#   ARM_INIT_SWEEP = {"V_LEFT": 1310, "V_RIGHT": 1310}
+ARM_INIT_SWEEP = {}
+ARM_INIT_STEP_US = 5   # naik/turun per frame (1 frame = 1/SEND_RATE_HZ detik); 5 us -> ~3,8 detik total
+
+# True = saat DISARM, kirim 0 us ke tiap MAIN OUT (bukan 1500), seperti kode teman: ESC tidak diberi
+# sinyal sampai ARM. BELUM TERBUKTI di Pixhawk-mu: kalau 0 ternyata dijepit ke SERVOx_MIN, motor
+# bisa berputar saat disarm. Uji dulu dengan baling-baling lepas. False = tetap kirim netral 1500.
+DISARM_RELEASE_OUTPUT = False
 
 # Tanda hidup ke minipc/link_guard.py (dikirim ke alamat IP pengirim MAVProxy)
 GUARD_PORT = 14600
@@ -48,6 +73,10 @@ MAV_CMD_DO_SET_SERVO = 183
 MAV_CMD_COMPONENT_ARM_DISARM = 400
 MAV_RESULT_ACCEPTED = 0
 FORCE_ARM_MAGIC = 21196
+# True = ARM melewati pemeriksaan pre-arm Pixhawk. Dibutuhkan selama ArduRover menolak ARM
+# ("PreArm: no motor, sail or scripting outputs define"). Pakai hanya dengan baling-baling lepas
+# / pemutus daya fisik siap. Kalau pre-arm sudah beres, ubah ke False.
+FORCE_ARM = True
 MAV_AUTOPILOT_INVALID = 8
 MAV_MODE_FLAG_SAFETY_ARMED = 128
 MAV_TYPE_GCS = 6
@@ -74,6 +103,8 @@ class ThrusterDriver(BaseThrusterDriver):
         self._current = {k: PWM_NEUTRAL for k in THRUSTER_IDS}
         self._out_pwm = {k: PWM_NEUTRAL for k in THRUSTER_IDS}  # yang benar-benar dikirim
         self._armed = False
+        self._prev_armed = False
+        self._init_frames = collections.deque()   # urutan awal ESC yang belum terkirim
         self._last_cmd_time = time.monotonic()
 
         # Data sensor dari Pixhawk (None = belum ada)
@@ -132,6 +163,8 @@ class ThrusterDriver(BaseThrusterDriver):
             return False
 
     def _start_loop(self):
+        self._prev_armed = self._armed   # sudah ARMED saat konek -> jangan jalankan urutan awal
+        self._init_frames.clear()
         self._stop_evt.clear()
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
@@ -155,19 +188,28 @@ class ThrusterDriver(BaseThrusterDriver):
             return True
         return False
 
+    def _read_param(self, name: str):
+        """Baca satu parameter Pixhawk. None kalau tidak dijawab."""
+        self._conn.mav.param_request_read_send(
+            self._conn.target_system, self._conn.target_component, name.encode(), -1)
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            msg = self._conn.recv_match(type="PARAM_VALUE", blocking=True, timeout=0.3)
+            if msg and msg.param_id.rstrip("\x00") == name:
+                return msg.param_value
+        return None
+
     def _check_params(self):
         for out in ACTUATOR_MAP.values():
             name = f"SERVO{out}_FUNCTION"
-            self._conn.mav.param_request_read_send(
-                self._conn.target_system, self._conn.target_component, name.encode(), -1)
-            value, end = None, time.monotonic() + 1.5
-            while time.monotonic() < end:
-                msg = self._conn.recv_match(type="PARAM_VALUE", blocking=True, timeout=0.3)
-                if msg and msg.param_id.rstrip("\x00") == name:
-                    value = msg.param_value
-                    break
+            value = self._read_param(name)
             if value != 0:
                 self._event("WARN", f"{name} = {value}, harus 0 agar motor bisa dikontrol")
+        # Safety switch Pixhawk aktif bisa menahan semua output MAIN (kode teman mematikannya)
+        safety = self._read_param("BRD_SAFETY_DEFLT")
+        if safety == 1:
+            self._event("WARN", "BRD_SAFETY_DEFLT = 1: safety switch aktif, output motor bisa tertahan. "
+                                "Di MAVProxy: param set BRD_SAFETY_DEFLT 0")
 
     def _command(self, command, *params):
         params = list(params) + [0] * (7 - len(params))
@@ -188,7 +230,7 @@ class ThrusterDriver(BaseThrusterDriver):
             self._event("ERROR", "ARM gagal: Pixhawk belum terhubung")
             return False
 
-        self._command(MAV_CMD_COMPONENT_ARM_DISARM, 1, FORCE_ARM_MAGIC)
+        self._command(MAV_CMD_COMPONENT_ARM_DISARM, 1, FORCE_ARM_MAGIC if FORCE_ARM else 0)
         # self._armed jangan diubah di sini, status asli dibaca dari heartbeat
         log.info("🔓 Perintah ARM dikirim")
         return True
@@ -234,6 +276,34 @@ class ThrusterDriver(BaseThrusterDriver):
 
     def get_gain(self) -> float:
         return MAX_THRUST
+
+    def is_initializing(self) -> bool:
+        """True selama urutan awal ESC (setelah ARM) masih berjalan; perintah motor diabaikan."""
+        return bool(self._init_frames)
+
+    def _build_init_frames(self, period: float) -> list:
+        """Susun urutan awal ESC: sapuan naik-turun (opsional) lalu kunci di netral."""
+        if not ARM_INIT_ENABLED:
+            return []
+        sweep = {k: max(PWM_MIN, min(PWM_NEUTRAL, int(v)))
+                 for k, v in ARM_INIT_SWEEP.items() if k in ACTUATOR_MAP and v < PWM_NEUTRAL}
+        step = max(1, int(ARM_INIT_STEP_US))
+        frames = []
+        if sweep:
+            n = (PWM_NEUTRAL - min(sweep.values())) // step + 1
+            up = [{k: (min(PWM_NEUTRAL, sweep[k] + i * step) if k in sweep else PWM_NEUTRAL)
+                   for k in THRUSTER_IDS} for i in range(n + 1)]
+            frames += up + up[::-1]
+        frames += [{k: PWM_NEUTRAL for k in THRUSTER_IDS}] * max(1, round(ARM_INIT_LOCK_S / period))
+        return frames
+
+    def _start_arm_init(self, period: float) -> None:
+        frames = self._build_init_frames(period)
+        self._init_frames = collections.deque(frames)
+        if frames:
+            sweep = ", ".join(f"{k} dari {v}" for k, v in ARM_INIT_SWEEP.items()) or "tanpa sapuan"
+            self._event("INFO", f"Init ESC dimulai ({len(frames) * period:.1f} detik, {sweep}). "
+                                "Perintah gerak diabaikan sampai selesai.")
 
     def get_output_pwm(self) -> dict:
         with self._lock:
@@ -338,16 +408,35 @@ class ThrusterDriver(BaseThrusterDriver):
         out = {}
         for name, pwm in pwm_dict.items():
             # Terapkan batas aman MAX_THRUST di sekitar titik netral
-            delta = (pwm - PWM_NEUTRAL) * MAX_THRUST
+            delta = (pwm - PWM_NEUTRAL) * MAX_THRUST * MOTOR_SCALE.get(name, 1.0)
             if REVERSED.get(name, False):
                 delta = -delta
-            out[name] = round(PWM_NEUTRAL + delta)
+            if abs(delta) < DEADBAND_US:
+                delta = 0
+            value = PWM_NEUTRAL + MOTOR_TRIM.get(name, 0) + delta
+            out[name] = round(max(PWM_MIN, min(PWM_MAX, value)))
         with self._lock:
             self._out_pwm.update(out)
         if self.simulate or not self._conn:
             return
         for name, pwm in out.items():
             self._command(MAV_CMD_DO_SET_SERVO, ACTUATOR_MAP[name], pwm)
+
+    def _send_raw(self, frame: dict) -> None:
+        """Kirim PWM apa adanya (tanpa MAX_THRUST/skala/trim) untuk urutan awal ESC."""
+        with self._lock:
+            self._out_pwm.update(frame)
+        if self.simulate or not self._conn:
+            return
+        for name, pwm in frame.items():
+            self._command(MAV_CMD_DO_SET_SERVO, ACTUATOR_MAP[name], int(pwm))
+
+    def _release_outputs(self) -> None:
+        """Kirim 0 us ke semua MAIN OUT (ESC tidak diberi sinyal). Layar tetap menampilkan netral."""
+        if self.simulate or not self._conn:
+            return
+        for name in THRUSTER_IDS:
+            self._command(MAV_CMD_DO_SET_SERVO, ACTUATOR_MAP[name], 0)
 
     def _send_gcs_heartbeat(self):
         now = time.monotonic()
@@ -385,9 +474,17 @@ class ThrusterDriver(BaseThrusterDriver):
                 self._event("ERROR", "Failsafe: link ke Pixhawk putus! Motor dinetralkan + DISARM.")
                 self.disarm()
 
+            armed = self._armed
+            if armed and not self._prev_armed:
+                self._start_arm_init(period)       # baru saja ARMED -> urutan awal ESC
+            elif not armed:
+                self._init_frames.clear()          # DISARM / E-STOP membatalkan urutan awal
+            self._prev_armed = armed
+
             with self._lock:
                 # DO_SET_SERVO tetap menggerakkan motor walau DISARM, jadi paksa netral
-                if not self._armed:
+                # (juga selama urutan awal ESC: perintah joystick diabaikan)
+                if not self._armed or self._init_frames:
                     self._target = {k: PWM_NEUTRAL for k in THRUSTER_IDS}
                     self._current = dict(self._target)
                 # Failsafe: Jika tidak ada perintah 1 detik, netralkan
@@ -406,4 +503,13 @@ class ThrusterDriver(BaseThrusterDriver):
                     self._current[k] += step
 
                 current = dict(self._current)
-            self._send_to_mavlink(current)
+
+            if armed and self._init_frames:
+                self._send_raw(self._init_frames.popleft())
+                if not self._init_frames:
+                    self._event("INFO", "Init ESC selesai, siap menerima perintah.")
+                    self._last_cmd_time = time.monotonic()
+            elif not armed and DISARM_RELEASE_OUTPUT:
+                self._release_outputs()
+            else:
+                self._send_to_mavlink(current)

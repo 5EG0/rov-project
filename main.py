@@ -17,7 +17,7 @@ from thruster_control.driver import ThrusterDriver
 from thruster_control.movement import MovementController
 
 # Ganti angka 0 dengan nomor kamera lain atau alamat stream (RTSP/HTTP) kamera ROV
-CAMERA_SOURCE = 0
+CAMERA_SOURCE = "http://192.168.1.199:8080/video"
 MODEL_PATH = "best.pt"   # dicari di folder proyek
 
 

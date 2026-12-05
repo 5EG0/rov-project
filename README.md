@@ -124,6 +124,39 @@ Aturan keselamatan di kode:
 
 Data yang tampil `N/A`: kedalaman (perlu sensor tekanan air), baterai (perlu power module ke Pixhawk), sikap/heading (muncul kalau Pixhawk mengirim ATTITUDE/VFR_HUD).
 
+## 🔧 Kalibrasi ESC & penyamaan motor (bangku, baling-baling LEPAS)
+
+1. Tutup `main.py` (port 14550 hanya bisa dipakai satu program), MAVProxy tetap jalan.
+2. `python kalibrasi_esc.py` lalu pilih **1. Kalibrasi ESC**. Urutan sinyal ada di `CAL_SEQUENCE`; cocokkan dengan manual ESC-mu.
+3. Pilih **3** (netral 1500): semua motor harus DIAM.
+4. Pilih **2. Tes putaran motor** untuk mengukur tiap motor pada persen yang sama (mis. 20%).
+5. Isi `MOTOR_SCALE` di `thruster_control/driver.py`: motor yang lebih kencang diberi angka lebih kecil (mis. 0.9) sampai putarannya sama. `MOTOR_TRIM` menggeser titik diam, `DEADBAND_US` mencegah motor berdesis.
+
+`FORCE_ARM = True` di `driver.py` membuat ARM melewati pre-arm Pixhawk. Ubah ke `False` kalau pre-arm sudah beres.
+
+### Urutan awal ESC saat ARM (meniru kode teman)
+Semua di bagian atas `thruster_control/driver.py`:
+
+| Konstanta | Default | Fungsi |
+|---|---|---|
+| `ARM_INIT_ENABLED` | `True` | Setelah ARMED, semua motor dikunci 1500 selama `ARM_INIT_LOCK_S` (0,5 s). Perintah joystick diabaikan selama itu. |
+| `ARM_INIT_SWEEP` | `{}` (mati) | Sapuan "bangun" ESC dari PWM rendah ke 1500 lalu turun lagi. Kode teman: `{"V_LEFT": 1310, "V_RIGHT": 1310}`. **1310 = reverse kuat, aktifkan hanya dengan baling-baling lepas.** |
+| `DISARM_RELEASE_OUTPUT` | `False` | `True` = saat DISARM kirim 0 µs (ESC tanpa sinyal), seperti kode teman. Belum terbukti di Pixhawk-mu, uji dulu tanpa baling-baling. |
+| `MOTOR_SCALE["H_RIGHT"]` | `0.6` | Pin 2 diredam 60% seperti gain teman. |
+
+Saat konek, driver juga memberi peringatan di log kalau `BRD_SAFETY_DEFLT = 1` (safety switch bisa menahan output).
+
+## 📷 Webcam di mini PC (stream ke laptop)
+
+Webcam yang dicolok ke mini PC harus dikirim lewat jaringan, karena YOLO berjalan di laptop.
+
+1. Copy `minipc/camera_stream.py` ke mini PC (folder yang sama dengan `link_guard.py`).
+2. Di mini PC: `python camera_stream.py` (webcam `/dev/video0`, port 8080, 640x480). Opsi: `--device`, `--port`, `--width`, `--height`, `--fps`, `--quality`. `--demo` = gambar uji tanpa webcam.
+3. Cek dari browser laptop: `http://IP_MINIPC:8080/` (gambar harus muncul).
+4. Di laptop, `main.py`: `CAMERA_SOURCE = "http://IP_MINIPC:8080/video"`.
+
+Kalau webcam terlepas, stream ditutup (GUI menampilkan KAMERA PUTUS) dan webcam dibuka ulang otomatis begitu dicolok lagi. IP mini PC dari router bisa berubah (DHCP): kunci IP-nya di pengaturan router (DHCP reservation).
+
 ## ⚠️ Sebelum uji di air
 1. Lepas baling-baling. Tes ARM, DISARM, STOP DARURAT, SPASI, dan semua tombol joystick.
 2. Tes **cabut kabel jaringan laptop** saat motor berputar: motor harus berhenti ±1 detik.
