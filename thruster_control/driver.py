@@ -44,6 +44,9 @@ MAX_THRUST = 0.5       # Batas keamanan maksimal (50% dari kapasitas)
 # --- Penyamaan antar motor (atur sambil mengukur putaran tiap motor) ---
 MOTOR_SCALE = {"H_LEFT": 1.0, "H_RIGHT": 1.0, "V_LEFT": 1.0, "V_RIGHT": 1.0}  # 1.0 = semua motor sama, tidak ada yang diredam
 # Kalau suatu saat satu motor terukur lebih kencang, turunkan angkanya (mis. 0.9). Biarkan 1.0 selama putaran sama.
+# Skala saat motor berputar MUNDUR / TURUN (perintah negatif). Isi terpisah karena ESC dan baling-baling
+# sering tidak sama kuat di dua arah. Atur dengan kalibrasi_esc.py menu 6 (jalankan untuk maju, lalu mundur).
+MOTOR_SCALE_REV = {"H_LEFT": 1.0, "H_RIGHT": 1.0, "V_LEFT": 1.0, "V_RIGHT": 1.0}
 MOTOR_TRIM = {"H_LEFT": 0, "H_RIGHT": 0, "V_LEFT": 0, "V_RIGHT": 0}           # us, geser titik diam (biasanya 0)
 DEADBAND_US = 15       # gerak di bawah ini (us) dianggap diam, supaya motor tidak berdesis
 SEND_RATE_HZ = 20      # Kirim ke Pixhawk 20x per detik
@@ -68,6 +71,18 @@ ARM_INIT_STEP_US = 5   # naik/turun per frame (1 frame = 1/SEND_RATE_HZ detik); 
 # BELUM TERBUKTI di Pixhawk-mu: kalau 0 ternyata dijepit ke SERVOx_MIN, motor bisa berputar saat disarm.
 # Uji dulu dengan kalibrasi_esc.py menu 5 (baling-baling lepas). False = tetap kirim netral 1500.
 DISARM_RELEASE_OUTPUT = True
+
+# --- MODE IDLE ---
+# Saat ARMED dan joystick tidak disentuh (semua perintah netral), keempat thruster berputar pelan dengan
+# kecepatan SAMA. Setelah DISARM / MATI TOTAL / STOP DARURAT motor tetap benar-benar mati.
+# IDLE_US = selisih PWM di atas 1500 (setelah MAX_THRUST). Harus di atas deadband ESC supaya motor benar-benar
+# berputar (ESC bidirectional biasanya mati di sekitar 1500 +-25). Naikkan kalau motor tidak berputar.
+# IDLE_DIR: +1 = putar searah "maju/naik", -1 = searah "mundur/turun" (atur per motor supaya gaya totalnya
+# tidak mendorong ROV, mis. V_LEFT/V_RIGHT berlawanan dengan H_LEFT/H_RIGHT kalau ROV tidak boleh bergeser).
+# Idle otomatis OFF kalau link Pixhawk putus, saat urutan awal ESC, atau saat kill.
+IDLE_ENABLED = True
+IDLE_US = 40
+IDLE_DIR = {"H_LEFT": 1, "H_RIGHT": 1, "V_LEFT": 1, "V_RIGHT": 1}
 
 # --- MATI TOTAL (tombol di GUI) ---
 # Keadaan terkunci: motor netral -> DISARM -> sinyal motor dilepas. Perintah gerak dan ARM ditolak
@@ -116,6 +131,7 @@ class ThrusterDriver(BaseThrusterDriver):
         self._armed = False
         self._prev_armed = False
         self._killed = False
+        self._idle = False
         self._last_kill_disarm = 0.0
         self._init_frames = collections.deque()   # urutan awal ESC yang belum terkirim
         self._last_cmd_time = time.monotonic()
@@ -224,11 +240,32 @@ class ThrusterDriver(BaseThrusterDriver):
                 return
             if value != 0:
                 self._event("WARN", f"{name} = {value:g}, harus 0 agar motor bisa dikontrol")
+        self._compare_servo_params()
         # Safety switch Pixhawk aktif bisa menahan semua output MAIN (kode teman mematikannya)
         safety = self._read_param("BRD_SAFETY_DEFLT")
         if safety == 1:
             self._event("WARN", "BRD_SAFETY_DEFLT = 1: safety switch aktif, output motor bisa tertahan. "
                                 "Di MAVProxy: param set BRD_SAFETY_DEFLT 0")
+
+    def _compare_servo_params(self):
+        """Bandingkan SERVOn_MIN/MAX/TRIM/REVERSED antar output. Beda = Pixhawk bisa membuat satu motor lebih lemah."""
+        table = {}
+        for name, out in ACTUATOR_MAP.items():
+            row = {}
+            for field in ("MIN", "MAX", "TRIM", "REVERSED"):
+                v = self._read_param(f"SERVO{out}_{field}")
+                if v is None:
+                    return        # link tidak stabil; sudah dilaporkan di _check_params
+                row[field] = v
+            table[name] = row
+        for name, row in table.items():
+            self._event("INFO", f"{name} (MAIN OUT {ACTUATOR_MAP[name]}): MIN={row['MIN']:g} MAX={row['MAX']:g} "
+                                f"TRIM={row['TRIM']:g} REVERSED={row['REVERSED']:g}")
+        for field in ("MIN", "MAX", "TRIM", "REVERSED"):
+            if len({row[field] for row in table.values()}) > 1:
+                self._event("WARN", f"SERVOx_{field} tidak sama antar output: "
+                                    + ", ".join(f"{n}={r[field]:g}" for n, r in table.items())
+                                    + ". Ini bisa membuat satu motor lebih lemah/kuat dari yang lain.")
 
     def _command(self, command, *params):
         params = list(params) + [0] * (7 - len(params))
@@ -286,6 +323,19 @@ class ThrusterDriver(BaseThrusterDriver):
 
     def is_killed(self) -> bool:
         return self._killed
+
+    def is_idle(self) -> bool:
+        """True selama mode IDLE aktif (ARMED, joystick tidak disentuh, thruster berputar pelan)."""
+        return self._idle
+
+    def _idle_wanted(self, current: dict) -> bool:
+        if not IDLE_ENABLED or IDLE_US <= 0 or not self._armed or self._killed or self._init_frames:
+            return False
+        if not self.is_link_ok():
+            return False
+        with self._lock:
+            return all(v == PWM_NEUTRAL for v in current.values()) and \
+                   all(v == PWM_NEUTRAL for v in self._target.values())
 
     def is_armed(self) -> bool:
         """Status ARM sebenarnya (dari heartbeat Pixhawk)."""
@@ -444,18 +494,28 @@ class ThrusterDriver(BaseThrusterDriver):
             self._guard_sock.close()
             self._guard_sock = None
 
-    def _send_to_mavlink(self, pwm_dict: dict[str, int]):
+    def _send_to_mavlink(self, pwm_dict: dict[str, int], idle: bool = False):
         if self._killed:
             self._release_outputs()
             return
         out = {}
         for name, pwm in pwm_dict.items():
-            # Terapkan batas aman MAX_THRUST di sekitar titik netral
-            delta = (pwm - PWM_NEUTRAL) * MAX_THRUST * MOTOR_SCALE.get(name, 1.0)
-            if REVERSED.get(name, False):
-                delta = -delta
-            if abs(delta) < DEADBAND_US:
-                delta = 0
+            raw = pwm - PWM_NEUTRAL
+            scale = (MOTOR_SCALE_REV if raw < 0 else MOTOR_SCALE).get(name, 1.0)
+            if idle:
+                # Idle: selisih tetap IDLE_US (searah IDLE_DIR), dikalikan skala kalibrasi supaya putaran nyata sama
+                sign = 1 if IDLE_DIR.get(name, 1) >= 0 else -1
+                scale = (MOTOR_SCALE if sign > 0 else MOTOR_SCALE_REV).get(name, 1.0)
+                delta = sign * IDLE_US * scale
+                if REVERSED.get(name, False):
+                    delta = -delta
+            else:
+                # Terapkan batas aman MAX_THRUST di sekitar titik netral
+                delta = raw * MAX_THRUST * scale
+                if REVERSED.get(name, False):
+                    delta = -delta
+                if abs(delta) < DEADBAND_US:
+                    delta = 0
             value = PWM_NEUTRAL + MOTOR_TRIM.get(name, 0) + delta
             out[name] = round(max(PWM_MIN, min(PWM_MAX, value)))
         with self._lock:
@@ -555,6 +615,8 @@ class ThrusterDriver(BaseThrusterDriver):
 
                 current = dict(self._current)
 
+            if not (armed and not self._init_frames and not self._killed) and self._idle:
+                self._idle = False
             if self._killed:
                 self._init_frames.clear()
                 if armed and not self.simulate and self._conn and time.monotonic() - self._last_kill_disarm > 1.0:
@@ -569,4 +631,9 @@ class ThrusterDriver(BaseThrusterDriver):
             elif not armed and DISARM_RELEASE_OUTPUT:
                 self._release_outputs()
             else:
-                self._send_to_mavlink(current)
+                idle = self._idle_wanted(current)
+                if idle != self._idle:
+                    self._idle = idle
+                    self._event("INFO", "Mode IDLE aktif: semua thruster berputar pelan sama rata."
+                                if idle else "Mode IDLE selesai.")
+                self._send_to_mavlink(current, idle=idle)

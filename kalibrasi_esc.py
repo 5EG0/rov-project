@@ -15,6 +15,7 @@ Menu:
   3. Kirim netral 1500 terus (cek apakah motor diam)
   4. Cari titik diam satu motor (kalau motor tetap berputar di 1500 / saat DISARM)
   5. Uji lepas sinyal 0 us (apakah tombol MATI TOTAL benar-benar menghentikan motor)
+  6. Samakan kecepatan 4 motor (jalan bersamaan, atur skala tiap motor, hasilnya tinggal ditempel ke driver.py)
 
 PENTING: urutan kalibrasi berbeda-beda antar merek ESC. Cocokkan CAL_SEQUENCE di bawah
 dengan buku manual ESC-mu. Kalau manual berbeda, ubah isi CAL_SEQUENCE.
@@ -59,6 +60,7 @@ class Sender:
         self.mav = mav
         self.outputs = outputs          # daftar nomor output
         self.value = PWM_NEUTRAL
+        self.per = {}                   # nilai khusus per output (menimpa self.value)
         self.running = True
         self.last_hb = 0.0
         self.thread = threading.Thread(target=self._loop, daemon=True)
@@ -73,7 +75,7 @@ class Sender:
             for out in self.outputs:
                 self.mav.mav.command_long_send(
                     self.mav.target_system, self.mav.target_component,
-                    MAV_CMD_DO_SET_SERVO, 0, out, self.value, 0, 0, 0, 0, 0)
+                    MAV_CMD_DO_SET_SERVO, 0, out, self.per.get(out, self.value), 0, 0, 0, 0, 0)
             time.sleep(1.0 / SEND_HZ)
 
     def set(self, value, lo=PWM_MIN, hi=PWM_MAX):
@@ -81,6 +83,7 @@ class Sender:
 
     def stop_to_neutral(self):
         self.value = PWM_NEUTRAL
+        self.per = {}
         time.sleep(0.6)          # pastikan 1500 terkirim beberapa kali
         self.running = False
         self.thread.join(timeout=1.0)
@@ -272,6 +275,88 @@ def release_test(mav):
     print("   pemutus daya fisik untuk mati total. Pixhawk mungkin tidak memutus pulsa saat 0 us.")
 
 
+def match_speed(mav):
+    """Jalankan 4 motor bersamaan pada PWM dasar yang sama, atur skala tiap motor sampai putarannya sama."""
+    print("\nSAMAKAN KECEPATAN 4 MOTOR")
+    print("Semua motor diberi PWM dasar yang sama; kamu menaikkan skala motor yang lebih lambat")
+    print("(atau menurunkan yang lebih cepat) sampai putarannya terasa/terukur sama.")
+    print("Cara membandingkan: aplikasi tachometer/spectrum di HP dekat tiap motor (frekuensi bunyi ~ RPM),")
+    print("tachometer optik, atau rasakan aliran air kalau di bak. Baling-baling lepas hanya mengukur putaran")
+    print("tanpa beban; kalau mungkin, ukur juga dengan baling-baling dalam air.")
+    if not confirm_safety():
+        print("Dibatalkan.")
+        return
+    ans = input("Arah yang dikalibrasi: m = maju/naik (+), b = mundur/turun (-)  [m]: ").strip().lower()
+    sign = -1 if ans == "b" else 1
+    label = "MOTOR_SCALE_REV" if sign < 0 else "MOTOR_SCALE"
+    base = 100          # selisih PWM dasar (us) ~ 25% tenaga
+    scale = {n: 1.0 for n in SERVO_OUTPUTS}
+    names = list(SERVO_OUTPUTS)
+    print(f"\nMengkalibrasi {label}. PWM dasar = 1500 {'-' if sign < 0 else '+'} {base} us.")
+    print("Perintah:  1+ / 3-  (motor 1-4 naik/turun 0.02)   2+5 / 4-5 (naik/turun 5 persen = 0.05)   4=1.15 (nilai langsung)")
+    print("           b=150 (ubah PWM dasar, maks 250)   r=reset semua 1.0   s=selesai   ?=bantuan")
+    sender = Sender(mav, list(SERVO_OUTPUTS.values()))
+
+    def apply():
+        for n, out in SERVO_OUTPUTS.items():
+            sender.per[out] = int(round(PWM_NEUTRAL + sign * base * scale[n]))
+
+    def show():
+        print("   " + "   ".join(f"{i+1}:{n}={scale[n]:.2f} ({sender.per[SERVO_OUTPUTS[n]]}us)" for i, n in enumerate(names)))
+
+    try:
+        apply()
+        show()
+        while True:
+            cmd = input("> ").strip().lower().replace(" ", "")
+            if cmd in ("s", "x", ""):
+                if cmd == "":
+                    continue
+                break
+            if cmd == "?":
+                print("  1+  naik 0.02 | 2-  turun 0.02 | 3+5 naik 0.05 (angka = persen) | 4=1.15 set langsung | b=150 PWM dasar | r reset | s selesai")
+                continue
+            if cmd == "r":
+                scale = {n: 1.0 for n in SERVO_OUTPUTS}
+            elif cmd.startswith("b="):
+                try:
+                    base = max(40, min(250, int(cmd[2:])))
+                except ValueError:
+                    print("Contoh: b=150")
+                    continue
+            elif cmd[0] in "1234" and len(cmd) >= 2:
+                n = names[int(cmd[0]) - 1]
+                try:
+                    if cmd[1] == "=":
+                        scale[n] = float(cmd[2:])
+                    elif cmd[1] in "+-":
+                        step = float(cmd[2:]) / 100 if len(cmd) > 2 else 0.02   # angka = persen: 4+5 -> +0.05
+                        scale[n] += step if cmd[1] == "+" else -step
+                    else:
+                        raise ValueError
+                except ValueError:
+                    print("Perintah tidak dikenal. Ketik ? untuk bantuan.")
+                    continue
+                # batas: skala 0.3..2.0 dan PWM tidak melewati batas skrip
+                scale[n] = max(0.3, min(2.0, scale[n]))
+            else:
+                print("Perintah tidak dikenal. Ketik ? untuk bantuan.")
+                continue
+            for n in names:
+                scale[n] = min(scale[n], (PWM_MAX - PWM_NEUTRAL) / base)    # jaga tetap di dalam 1100..1900
+            apply()
+            show()
+    finally:
+        sender.stop_to_neutral()
+    print("\nMotor dikembalikan ke 1500.")
+    print(f"\nTempel ke thruster_control/driver.py (ganti baris {label}):")
+    print(f"{label} = " + "{" + ", ".join(f'"{n}": {scale[n]:.2f}' for n in names) + "}")
+    if sign > 0:
+        print("\nUlangi menu ini dengan arah 'b' (mundur/turun) untuk mengisi MOTOR_SCALE_REV.")
+    print("Catatan: skala > 1.0 = motor itu dikasih PWM lebih besar. Batas tenaga MAX_THRUST (50%) tetap berlaku di driver,")
+    print("jadi masih ada ruang naik sampai skala 2.0 sebelum mentok 1900 us.")
+
+
 def hold_neutral(mav):
     outputs = list(SERVO_OUTPUTS.values())
     sender = Sender(mav, outputs)
@@ -292,6 +377,7 @@ def main():
             print("3. Kirim netral 1500 (cek motor diam)")
             print("4. Cari titik diam satu motor")
             print("5. Uji lepas sinyal 0 us (untuk MATI TOTAL)")
+            print("6. Samakan kecepatan 4 motor")
             print("0. Keluar")
             choice = input("Pilih: ").strip()
             if choice == "1":
@@ -304,6 +390,8 @@ def main():
                 find_stop_point(mav)
             elif choice == "5":
                 release_test(mav)
+            elif choice == "6":
+                match_speed(mav)
             elif choice == "0":
                 break
     except (KeyboardInterrupt, EOFError):

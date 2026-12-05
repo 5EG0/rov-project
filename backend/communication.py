@@ -63,13 +63,14 @@ class MotionCommand:
     surge: float = 0.0          # Maju (+) / Mundur (-), rentang -1.0 s.d. 1.0
     yaw: float = 0.0            # Belok Kanan (+) / Kiri (-), rentang -1.0 s.d. 1.0
     heave: float = 0.0          # Naik (+) / Turun (-), rentang -1.0 s.d. 1.0
+    roll: float = 0.0           # Miring Kanan (+) / Kiri (-), pakai thruster vertikal, rentang -1.0 s.d. 1.0
     source: str = "GUI"         # Asal perintah: "GUI", "CV_AUTO", atau "KEYBOARD"
     timestamp: float = field(default_factory=time.time)
 
     def validate(self) -> None:
         if not (0.0 <= self.speed <= 1.0):
             raise ValueError(f"speed harus di antara 0.0 dan 1.0, diterima: {self.speed}")
-        for axis_name, val in (("surge", self.surge), ("yaw", self.yaw), ("heave", self.heave)):
+        for axis_name, val in (("surge", self.surge), ("yaw", self.yaw), ("heave", self.heave), ("roll", self.roll)):
             if not (-1.0 <= val <= 1.0):
                 raise ValueError(f"{axis_name} harus di antara -1.0 dan 1.0, diterima: {val}")
 

@@ -91,9 +91,10 @@ python lihat_tampilan.py  # sama, plus data sensor palsu
 
 | Input | Fungsi |
 |---|---|
-| Stick kiri atas/bawah (axis 1) | Maju / mundur |
-| Stick kanan kiri/kanan (axis 2) | Belok |
-| Stick kanan atas/bawah (axis 3) | Naik / turun |
+| Stick kiri atas/bawah (axis 1) | Maju / mundur (thruster 1 dan 2 searah) |
+| Stick kiri kiri/kanan (axis 0) | **Roll**: miring kiri/kanan (thruster 3 dan 4 berlawanan) |
+| Stick kanan kiri/kanan (axis 2) | Putar (yaw) kiri/kanan (thruster 1 dan 2 berlawanan) |
+| Stick kanan atas/bawah (axis 3) | Naik / turun (thruster 3 dan 4 searah) |
 | Tombol 0 | Stop pelan |
 | Tombol 2 atau 6 | STOP DARURAT (netral + DISARM) |
 | Tombol 3 | ARM (stick harus di tengah) |
@@ -132,6 +133,34 @@ Data yang tampil `N/A`: kedalaman (perlu sensor tekanan air), baterai (perlu pow
 4. Pilih **2. Tes putaran motor** untuk mengukur tiap motor pada persen yang sama (mis. 20%).
 5. Isi `MOTOR_SCALE` di `thruster_control/driver.py`: motor yang lebih kencang diberi angka lebih kecil (mis. 0.9) sampai putarannya sama. `MOTOR_TRIM` menggeser titik diam, `DEADBAND_US` mencegah motor berdesis.
 
+### Satu thruster lebih lambat (mis. MAIN OUT 4)
+
+Kode mengirim PWM yang sama ke keempat output (semua `MOTOR_SCALE` = 1.0), jadi beda kecepatan hampir pasti
+datang dari luar logika. Cara membedakan penyebabnya:
+
+1. **Parameter Pixhawk.** Saat connect, log GUI mencetak `SERVOn_MIN/MAX/TRIM/REVERSED` tiap output dan memberi
+   peringatan kalau tidak sama. Nilai yang beda bisa membuat satu motor lebih lemah.
+2. **Tukar kabel sinyal** output 3 dan 4 (atau tukar thrusternya). Kalau lemahnya **ikut berpindah**, penyebabnya
+   ESC / motor / baling-baling / kabel daya. Kalau **tetap di MAIN OUT 4**, penyebabnya Pixhawk (parameter / output).
+3. **Arus.** Ukur tegangan di ESC itu saat motor jalan penuh. Tegangan turun banyak = kabel daya terlalu kecil,
+   konektor longgar, atau baterai/PDB tidak kuat.
+4. Samakan lewat software dengan `kalibrasi_esc.py` **menu 6**: 4 motor jalan bersamaan, kamu naikkan skala motor
+   yang lambat. Jalankan dua kali (maju, lalu mundur). Hasilnya ditempel ke `MOTOR_SCALE` dan `MOTOR_SCALE_REV`.
+   Skala bisa sampai 2.0 karena `MAX_THRUST` baru memakai separuh rentang PWM. Ini cuma meratakan; kalau
+   penyebabnya kekurangan arus, motor itu tetap tidak punya daya cadangan.
+
+### Mode IDLE
+
+Saat ARMED dan joystick tidak disentuh, keempat thruster berputar pelan dengan kecepatan sama (`IDLE_US`, default 40 us
+di atas 1500, sudah dikalikan skala kalibrasi). DISARM / MATI TOTAL / STOP DARURAT tetap mematikan motor total.
+Idle tidak aktif selama urutan awal ESC, kalau link Pixhawk putus, atau saat kill. Atur di `driver.py`:
+
+| Konstanta | Default | Arti |
+|---|---|---|
+| `IDLE_ENABLED` | `True` | `False` = tanpa idle, motor diam di 1500 saat joystick dilepas |
+| `IDLE_US` | `40` | Kecepatan idle. Naikkan kalau motor tidak berputar (di bawah deadband ESC) |
+| `IDLE_DIR` | semua `+1` | Arah idle per motor. Idle searah maju/naik mendorong ROV; balik sebagian ke `-1` kalau ROV tidak boleh bergeser |
+
 ### Tombol MATI TOTAL
 Di GUI, di bawah STOP DARURAT. Klik pertama mengunci: motor netral, DISARM, lalu sinyal motor dilepas (0 µs). Selama terkunci, ARM dan semua perintah gerak ditolak dan chip status menjadi MATI TOTAL. Klik lagi untuk RESET (status tetap DISARMED, ARM lagi bila siap). STOP DARURAT (SPASI) tetap seperti semula.
 
@@ -153,6 +182,7 @@ Semua di bagian atas `thruster_control/driver.py`:
 | `ARM_INIT_ENABLED` | `True` | Setelah ARMED, semua motor dikunci 1500 selama `ARM_INIT_LOCK_S` (2 s, waktu ESC menyelesaikan bip awal). Perintah joystick diabaikan selama itu. |
 | `ARM_INIT_SWEEP` | `{}` (mati) | Sapuan "bangun" ESC dari PWM rendah ke 1500 lalu turun lagi. Kode teman: `{"V_LEFT": 1310, "V_RIGHT": 1310}`. **1310 = reverse kuat, aktifkan hanya dengan baling-baling lepas.** |
 | `DISARM_RELEASE_OUTPUT` | `True` | Selama DISARMED motor tidak diberi sinyal sama sekali (0 µs, GUI menampilkan OFF); sinyal baru muncul setelah ARM. Belum terbukti di Pixhawk-mu: uji dengan `kalibrasi_esc.py` menu 5. `False` = tetap kirim 1500. |
+| `MOTOR_SCALE_REV` | semua `1.0` | Skala saat motor berputar mundur/turun (diisi terpisah dari `MOTOR_SCALE`, hasil menu 6 arah mundur). |
 | `MOTOR_SCALE` | semua `1.0` | Semua motor sama kuat, tidak ada yang diredam. Turunkan hanya motor yang terukur lebih kencang. |
 
 Saat konek, driver juga memberi peringatan di log kalau `BRD_SAFETY_DEFLT = 1` (safety switch bisa menahan output).

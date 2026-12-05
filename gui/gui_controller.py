@@ -56,7 +56,7 @@ class GUIController(QObject):
         # 2. Siapkan Joystick
         self._joy_moving = False
         self._soft_stop = False
-        self.last_joy_axes = (0.0, 0.0, 0.0) # (surge, yaw, heave)
+        self.last_joy_axes = (0.0, 0.0, 0.0, 0.0) # (surge, yaw, heave, roll)
         self.joy_thread = JoystickThread(
             on_axes_callback=self._handle_joystick_axes,
             on_button_callback=self._handle_joystick_buttons,
@@ -95,25 +95,25 @@ class GUIController(QObject):
             self._joy_moving = False
             return
 
-        surge, yaw, heave = self.last_joy_axes
-        moving = abs(surge) > CENTER_EPS or abs(yaw) > CENTER_EPS or abs(heave) > CENTER_EPS
+        surge, yaw, heave, roll = self.last_joy_axes
+        moving = any(abs(v) > CENTER_EPS for v in (surge, yaw, heave, roll))
 
         # Setelah berhenti pelan / ARM, stick harus kembali ke tengah dulu
         if self._soft_stop:
             if not moving:
                 self._soft_stop = False
-            surge, yaw, heave, moving = 0.0, 0.0, 0.0, False
+            surge, yaw, heave, roll, moving = 0.0, 0.0, 0.0, 0.0, False
 
         # Kirim juga satu kali saat stick dilepas, supaya motor segera melambat ke netral
         if moving or self._joy_moving:
             if not moving:
-                surge, yaw, heave = 0.0, 0.0, 0.0
-            self._send_vector(surge, yaw, heave)
+                surge, yaw, heave, roll = 0.0, 0.0, 0.0, 0.0
+            self._send_vector(surge, yaw, heave, roll)
         self._joy_moving = moving
 
-    def _send_vector(self, surge, yaw, heave):
+    def _send_vector(self, surge, yaw, heave, roll=0.0):
         self.hub.send_motion_command(MotionCommand(
-            direction=MoveDirection.VECTOR, surge=surge, yaw=yaw, heave=heave))
+            direction=MoveDirection.VECTOR, surge=surge, yaw=yaw, heave=heave, roll=roll))
 
     def inputs_centered(self) -> bool:
         """True kalau tidak ada stick yang didorong dan tidak ada tombol gerak yang ditahan."""
@@ -234,9 +234,9 @@ class GUIController(QObject):
     # =================================================================
     # 3. CALLBACK DARI JOYSTICK
     # =================================================================
-    def _handle_joystick_axes(self, surge, yaw, heave):
+    def _handle_joystick_axes(self, surge, yaw, heave, roll=0.0):
         # Simpan nilai terbaru (nanti dikirim oleh QTimer di GUI)
-        self.last_joy_axes = (surge, yaw, heave)
+        self.last_joy_axes = (surge, yaw, heave, roll)
 
     def _handle_joystick_status(self, name):
         if name == self.joystick_name:

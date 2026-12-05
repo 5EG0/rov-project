@@ -21,11 +21,12 @@ except (ImportError, OSError) as exc:   # OSError: DLL diblokir
     pygame, IMPORT_ERROR = None, exc
 
 AXIS_FWD, INV_FWD = 1, True      # stick kiri atas/bawah  = maju/mundur
-AXIS_YAW, INV_YAW = 2, False     # stick kanan kiri/kanan = yaw
+AXIS_ROLL, INV_ROLL = 0, False   # stick kiri kiri/kanan  = roll (miring) kiri/kanan
+AXIS_YAW, INV_YAW = 2, False     # stick kanan kiri/kanan = putar (yaw) kiri/kanan
 AXIS_UP, INV_UP = 3, True        # stick kanan atas/bawah = naik/turun
 DEADZONE = 0.15
 CENTER_TOL = 0.30                # kalibrasi hanya kalau semua stick di dekat tengah
-AXES = (AXIS_FWD, AXIS_YAW, AXIS_UP)
+AXES = (AXIS_FWD, AXIS_YAW, AXIS_UP, AXIS_ROLL)
 
 
 def norm_axis(raw, center, inv):
@@ -73,7 +74,7 @@ class JoystickThread(threading.Thread):
         except Exception as exc:
             print(f"[Joystick] Error: {type(exc).__name__}: {exc}")
         finally:
-            self.on_axes(0.0, 0.0, 0.0)
+            self.on_axes(0.0, 0.0, 0.0, 0.0)
             self._status(None)
 
     def _handle_events(self):
@@ -99,7 +100,7 @@ class JoystickThread(threading.Thread):
             if time.monotonic() - last_msg > 2.0:
                 print(f"[Joystick] Stick belum di tengah (axis {off}). Lepaskan stick dulu...")
                 last_msg = time.monotonic()
-            self.on_axes(0.0, 0.0, 0.0)
+            self.on_axes(0.0, 0.0, 0.0, 0.0)
             time.sleep(0.05)
         return False
 
@@ -126,10 +127,11 @@ class JoystickThread(threading.Thread):
                     return
                 self.on_axes(norm_axis(axis(AXIS_FWD), centers[AXIS_FWD], INV_FWD),
                              norm_axis(axis(AXIS_YAW), centers[AXIS_YAW], INV_YAW),
-                             norm_axis(axis(AXIS_UP), centers[AXIS_UP], INV_UP))
+                             norm_axis(axis(AXIS_UP), centers[AXIS_UP], INV_UP),
+                             norm_axis(axis(AXIS_ROLL), centers[AXIS_ROLL], INV_ROLL))
                 time.sleep(0.03)
         finally:
-            self.on_axes(0.0, 0.0, 0.0)
+            self.on_axes(0.0, 0.0, 0.0, 0.0)
 
     def stop(self):
         self.running = False
